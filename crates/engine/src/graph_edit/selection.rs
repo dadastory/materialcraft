@@ -20,7 +20,7 @@ pub fn run<G: EditableGraph>(
     clipboard: &mut Vec<G::Node>,
     command: &str,
     at: [f32; 2],
-    snap: bool,
+    snap: Option<u32>,
 ) -> Result<bool, String> {
     if read(graph, selection, clipboard, command) {
         return Ok(false);
@@ -34,16 +34,22 @@ pub fn run<G: EditableGraph>(
         "edit.duplicate" | "edit.duplicateWithoutLinks" | "edit.paste" | "edit.pasteWithoutLinks" => {
             let duplicate = command.starts_with("edit.duplicate");
             let mut nodes = if duplicate { selected::<G>(graph, selection) } else { clipboard.clone() };
-            graph.check_capacity(nodes.len())?;
             let anchor = nodes.first_mut().map_or([0.0; 2], |node| *G::position(node));
-            let offset = if duplicate { [32.0; 2] } else { [at[0] - anchor[0], at[1] - anchor[1]] };
+            let offset = if duplicate { crate::graph_grid::duplicate_offset(32.0, snap) } else { [at[0] - anchor[0], at[1] - anchor[1]] };
             let present: BTreeSet<_> = graph.nodes().iter().map(G::id).collect();
+            let start = graph.first_insert_id().max(1);
+            let mut available = (start..=u32::MAX).chain(1..start).filter(|id| !present.contains(id));
             let mut ids = BTreeMap::new();
+            for node in &nodes {
+                if ids.insert(G::id(node), available.next().ok_or("no available node id")?).is_some() {
+                    return Err("duplicate clipboard node ids".into());
+                }
+            }
             for mut node in nodes {
-                let original = G::id(&node);
+                let id = ids[&G::id(&node)];
                 let position = G::position(&mut node);
                 *position = crate::graph_grid::translate(*position, offset, snap);
-                ids.insert(original, graph.insert(node)?);
+                graph.insert_with_id(node, id);
             }
             let inserted: BTreeSet<_> = ids.values().copied().collect();
             for node in graph.nodes_mut().iter_mut().filter(|node| inserted.contains(&G::id(node))) {

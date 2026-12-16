@@ -94,3 +94,40 @@ fn missing_or_invalid_foreign_resource_never_falls_back_to_a_local_name() {
     assert!(read.warnings.iter().any(|warning| warning.contains("unknown dependency")));
     assert!(!read.pkg.graphs[0].nodes[1].params.contains_key("resource"));
 }
+
+#[test]
+fn foreign_archive_resolves_a_relative_resource_like_a_direct_open() {
+    use materialcraft_core::ResourceBytes;
+    use materialcraft_formats::project::{ProjectFiles, SBS_ENTRY};
+
+    let source = String::from_utf8(SOURCE.to_vec()).unwrap().replace("../resources/", "./resources/");
+    let archive = ProjectFiles {
+        entry: SBS_ENTRY.into(),
+        files: [(SBS_ENTRY.into(), ResourceBytes::new(source.into_bytes())), ("resources/tile.png".into(), ResourceBytes::new(vec![4, 5, 6]))].into(),
+    }
+    .zip()
+    .unwrap();
+    let caller = package().replace("nested/source.sbs", "nested/source.mcraft");
+
+    let direct = materialcraft_formats::project::read(&archive, "source.mcraft").unwrap();
+    let linked = read_sbs(caller.as_bytes(), "caller.sbs", &|path| match path {
+        "nested/source.mcraft" => Some(archive.clone()),
+        "resources/local.png" => Some(vec![1, 2, 3]),
+        _ => None,
+    })
+    .unwrap();
+
+    assert!(linked.warnings.is_empty(), "{:?}", linked.warnings);
+    assert_eq!(linked.pkg.resources[1].bytes, direct.pkg.resources[0].bytes);
+    assert!(!linked.pkg.resources[1].bytes.is_empty());
+
+    let saved = ProjectFiles::build_linked(&linked.pkg, "saved.sbs").unwrap();
+    let reopened = read_sbs(saved.xml().unwrap(), "saved.sbs", &|path| match path {
+        "resources/local.png" => Some(vec![1, 2, 3]),
+        _ => saved.files.get(path).map(|data| data.as_slice().to_vec()),
+    })
+    .unwrap();
+
+    assert!(reopened.warnings.is_empty(), "{:?}", reopened.warnings);
+    assert_eq!(reopened.pkg.resources[1].bytes, direct.pkg.resources[0].bytes);
+}

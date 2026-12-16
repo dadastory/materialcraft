@@ -4,8 +4,9 @@ use serde::Serialize;
 
 use crate::{AutomationError, bad};
 
-/// Largest JSON reply (MCP tool text, one JSON line).
-pub const MAX_RESPONSE_BYTES: usize = 8 << 20;
+/// Largest JSON reply (MCP tool text, one JSON line). A render reply carries its PNG twice (`png` and
+/// `base64`), so this fits two base64 copies of a [`MAX_PNG_BYTES`] PNG (about 13.4 MiB).
+pub const MAX_RESPONSE_BYTES: usize = 16 << 20;
 /// Largest PNG returned to a client (before base64).
 pub const MAX_PNG_BYTES: usize = 5 << 20;
 /// Largest render or screenshot edge returned to a client; larger screenshots are downscaled.
@@ -73,5 +74,12 @@ mod tests {
         assert!(fit_png(b"not a png".to_vec(), 64).is_err());
         assert!(json_text(&"x".repeat(MAX_RESPONSE_BYTES)).is_err());
         assert!(check_png(MAX_PNG_BYTES + 1).is_err());
+    }
+
+    /// A render reply carries the largest allowed PNG twice in base64 (`png` and `base64`) and still fits.
+    #[test]
+    fn a_reply_fits_two_copies_of_the_largest_png() {
+        let b64 = "A".repeat(MAX_PNG_BYTES.div_ceil(3) * 4);
+        assert!(json_text(&serde_json::json!({"png": b64, "base64": b64, "width": 2048, "height": 2048})).is_ok());
     }
 }

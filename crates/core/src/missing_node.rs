@@ -6,7 +6,7 @@ pub const MISSING_NODE: &str = "missing_node";
 pub fn missing_ports(node: &Node) -> (Vec<String>, Vec<(String, bool)>) {
     let list = |key: &str| -> Vec<String> {
         match node.params.get(key) {
-            Some(Value::Text(s)) => s.split(',').map(str::trim).filter(|p| !p.is_empty()).take(64).map(str::to_string).collect(),
+            Some(Value::Text(s)) => s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_string).collect(),
             _ => Vec::new(),
         }
     };

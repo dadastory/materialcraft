@@ -5,24 +5,80 @@ mod lib_tests {
     use materialcraft_engine::sample_session;
     use serde_json::json;
 
+    /// Guards the grid snap size (review on #347): Preferences ▸ Graph's size reaches the engine, a node added with
+    /// snapping on rounds to it, and `graph.grid.size` from an agent writes the preference back.
+    #[test]
+    fn the_grid_size_preference_sets_what_nodes_snap_to() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.prefs.grid_size = 10;
+        app.apply_prefs();
+        assert_eq!(app.session.grid_size, 10);
+        let id = app.run("graph.node.add", json!({"def": "uniform", "at": [19, -14]})).unwrap()["id"].as_u64().unwrap();
+        let node = app.session.graph().unwrap().node(materialcraft_engine::core::NodeId(id)).unwrap();
+        assert_eq!(node.pos, [20.0, -10.0]);
+        app.run("graph.grid.size", json!({"size": 48})).unwrap();
+        assert_eq!(app.ui.prefs.grid_size, 48);
+    }
+
+    /// Guards the Help menu's, Home's and About's links (review on #347): eframe is built without its `links` feature,
+    /// so the desktop install hands URLs to the system's handler; the headless install leaves them in the output, so a
+    /// test opens no browser.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_desktop_runtime_opens_links_and_the_headless_one_does_not() {
+        let system = || std::sync::Arc::new(craft_window::system::NoWindows);
+        assert!(MaterialCraftApp::install_spec(None, system(), true).links.is_some(), "the desktop install opens links");
+        assert!(MaterialCraftApp::install_spec(None, system(), false).links.is_none(), "a headless install opens none");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn autosave_leaves_one_snapshot_worker_in_flight() {
         let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());
-        app.session.modified = true;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || receiver.recv().unwrap());
-        let initial_worker = worker.thread().id();
-        app.autosave_worker = Some(worker);
 
-        for interval in 1..=3 {
-            let now = app.next_autosave + f64::from(interval) * 600.0;
-            app.autosave(now);
-            assert_eq!(app.autosave_worker.as_ref().unwrap().thread().id(), initial_worker);
+        // The revision follows edits and undo, not selection.
+        let start = app.session.revision();
+        app.run("graph.node.add", json!({"def": "levels"})).unwrap();
+        let edited = app.session.revision();
+        assert_ne!(edited, start, "an edit advances the revision");
+        app.run("edit.selectNone", json!({})).unwrap();
+        assert_eq!(app.session.revision(), edited, "a selection is no edit");
+        app.run("edit.undo", json!({})).unwrap();
+        assert_ne!(app.session.revision(), edited, "an undo advances the revision");
+
+        // Jobs that wait for the test: the first backup stays in flight.
+        let jobs = std::sync::Arc::new(craft_host::ManualJobs::new());
+        app.host = std::sync::Arc::new(MaterialCraftApp::host_builder().jobs(jobs.clone()).build());
+        app.ui.prefs.autosave_minutes = 1;
+        app.session.modified = true;
+        let interval = std::time::Duration::from_secs(60);
+        let now = std::time::Instant::now();
+        crate::autosave::tick(&mut app, now);
+        assert_eq!(jobs.waiting(), 0, "the first tick starts the clock");
+
+        for passed in 1..=3 {
+            // A new revision each interval, so only the job in flight holds the next write back.
+            app.run("graph.node.add", json!({"def": "levels"})).unwrap();
+            crate::autosave::tick(&mut app, now + interval * passed + std::time::Duration::from_secs(1));
+            assert_eq!(jobs.waiting(), 1, "one backup write in flight after interval {passed}");
         }
 
-        sender.send(()).unwrap();
-        app.autosave_worker.take().unwrap().join().unwrap();
+        // Guards the idle window (review on #347): with the backup in flight the timer has no deadline, yet the
+        // window keeps waking to take the job's answer.
+        let later = now + interval * 3 + std::time::Duration::from_secs(2);
+        assert!(app.autosave.deadline(later).is_some_and(|due| due <= later + std::time::Duration::from_secs(1)), "nothing wakes the window");
+    }
+
+    /// Guards a stopped agent link (review on #347): once the input an agent queued has run, the window is the
+    /// person's again, also when the link that queued it is gone.
+    #[test]
+    fn agent_input_ends_when_nothing_it_queued_is_left_without_the_link() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        app.agent_input = true;
+        app.step(&ctx);
+        assert!(!app.agent_driven(), "the agent's restriction outlived its input");
     }
 
     #[test]
@@ -35,6 +91,8 @@ mod lib_tests {
         let target = materialcraft_engine::FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
         app.run("graph.function.set", json!({"target": target, "function": FunctionGraph::constant(Value::Float(0.5))})).unwrap();
         let context = egui::Context::default();
+        // `invoke` asks the modality, which reads the window's dialog host.
+        MaterialCraftApp::install_headless_runtime(&context, None).unwrap();
 
         crate::menus::invoke(&mut app, &context, "edit.selectAll");
         crate::menus::invoke(&mut app, &context, "edit.copy");
@@ -49,21 +107,6 @@ mod lib_tests {
         assert!(app.session.embedded_clipboard.is_some());
     }
 
-    /// A frame which does not draw Explorer clears hover state left by its previous frame.
-    #[test]
-    fn review_hidden_explorer_drawing_clears_hover() {
-        let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());
-        app.fonts_ready = true;
-        app.ui.explorer.hovered = true;
-        app.ui.dock.close(crate::docking::Panel::Explorer);
-        let context = egui::Context::default();
-        crate::framework::install_headless(&context);
-
-        context.run_ui(egui::RawInput::default(), |ui| app.draw(ui)).textures_delta.clear();
-
-        assert!(!app.ui.explorer.hovered);
-    }
-
     #[test]
     fn run_reports_errors_as_toasts_and_keeps_the_session() {
         let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());
@@ -74,44 +117,104 @@ mod lib_tests {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod close_order_tests {
+mod title_bar_tests {
     use crate::MaterialCraftApp;
     use crate::state::UiState;
+    use craft_window::policy::{Backend, Decision, Desktop, Frame, Os, Runtime, TitleBarPref, WindowKind, decide};
 
-    fn close_frame(app: &mut MaterialCraftApp) -> bool {
+    /// The frame Windows gets for `pref`: the system's, or the app's bar with Windows captions.
+    fn decision(pref: TitleBarPref) -> Decision {
+        decide(Os::Windows, Runtime::Native, Backend::X11, &Desktop::detect(Backend::X11), WindowKind::Main, pref, None)
+    }
+
+    /// The accessible labels of the window after two frames of the in-crate frame loop over an app whose runtime was
+    /// installed with `frame`.
+    fn labels(frame: Decision) -> Vec<String> {
+        nodes(frame).into_iter().map(|(_, label, _)| label).collect()
+    }
+
+    /// Each labelled accessible node of the window as `labels` draws it: its role, label and bounds.
+    fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String, egui::Rect)> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let ctx = egui::Context::default();
-        crate::framework::install_headless(&ctx);
-        let mut input = egui::RawInput::default();
-        input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
-        let mut canceled = false;
-        ctx.run_ui(input, |ui| {
-            app.step(ui.ctx());
-            app.close_path(ui.ctx());
-            canceled = ui.ctx().viewport(|viewport| viewport.commands.contains(&egui::ViewportCommand::CancelClose));
-        })
-        .textures_delta
-        .clear();
-        canceled
+        MaterialCraftApp::install_headless_runtime(&ctx, Some(frame.clone())).unwrap();
+        app.frame = Some(frame);
+        ctx.enable_accesskit();
+        let mut labels = Vec::new();
+        for _ in 0..2 {
+            // A desktop-sized window: egui's default screen is 10000 points square, where every library tile is in
+            // view and the headless app's inline jobs cook every library graph in one pass
+            let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 960.0))), ..Default::default() };
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+            let mut output = ctx.run_ui(raw, |ui| app.draw(ui));
+            output.textures_delta.clear();
+            app.step(&ctx);
+            labels = output
+                .platform_output
+                .accesskit_update
+                .map(|update| {
+                    update
+                        .nodes
+                        .iter()
+                        .filter_map(|(_, node)| {
+                            let bounds = node.bounds().map_or(egui::Rect::NOTHING, |b| {
+                                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
+                            });
+                            node.label().map(|label| (node.role(), label.to_string(), bounds))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        labels
     }
 
     #[test]
-    fn the_quit_hook_runs_after_the_close_guard() {
-        let mut held = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        held.fonts_ready = true;
-        held.session.modified = true;
-        assert!(close_frame(&mut held), "the guard canceled the close before the hook runs");
+    fn the_title_bar_shows_window_buttons_only_when_the_app_draws_the_frame() {
+        let native = decision(TitleBarPref::System);
+        assert_eq!(native.frame, Frame::Native);
+        let shown = labels(native);
+        assert!(!shown.iter().any(|label| label.starts_with("Close")), "the system draws the window buttons: {shown:?}");
 
-        let mut clean = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        clean.fonts_ready = true;
-        clean.session.modified = false;
-        // Only the app's decision: a close that goes ahead ends in the platform's quit, which macOS answers by canceling it.
-        assert!(!crate::unsaved::close_requested(&mut clean), "nothing to hold: the hook sees a close to take over");
+        let integrated = decision(TitleBarPref::Integrated);
+        assert!(matches!(integrated.frame, Frame::Integrated(_)));
+        let shown = labels(integrated);
+        for button in ["Minimize", "Maximize", "Close"] {
+            assert!(shown.iter().any(|label| label.starts_with(button)), "the app's bar shows {button}: {shown:?}");
+        }
+    }
+
+    /// Guards the title bar's look (review on #347): where the app draws the frame, the app icon sits at the bar's
+    /// start before the menus and the app's name in the middle, as in the suite's other apps; the toolbar no longer
+    /// repeats the name. Under the system's frame the OS shows both, so the bar shows neither.
+    #[test]
+    fn the_app_drawn_title_bar_starts_with_the_icon_and_centres_the_name() {
+        use egui::accesskit::Role;
+        let shown = nodes(decision(TitleBarPref::Integrated));
+        let icon = shown.iter().find(|(role, label, _)| *role == Role::Image && label == "MaterialCraft").map(|(_, _, rect)| *rect);
+        let icon = icon.unwrap_or_else(|| panic!("the bar shows the app icon: {shown:?}"));
+        let file = shown.iter().find(|(_, label, _)| label == "File").map(|(_, _, rect)| *rect).expect("the File menu shows");
+        assert!(icon.right() <= file.left() && icon.top() < file.bottom(), "the icon {icon:?} sits before the menus {file:?}");
+        let names: Vec<_> = shown.iter().filter(|(role, label, _)| *role == Role::Label && label == "MaterialCraft").map(|(_, _, rect)| *rect).collect();
+        assert_eq!(names.len(), 1, "the name shows once, in the title bar, not again in the toolbar: {shown:?}");
+        assert!((names[0].center().x - 800.0).abs() < 40.0 && names[0].top() < file.bottom(), "the name {:?} is centred in the bar", names[0]);
+
+        let native = nodes(decision(TitleBarPref::System));
+        assert!(
+            !native.iter().any(|(role, label, _)| matches!(role, Role::Image | Role::Label) && label == "MaterialCraft"),
+            "the OS shows the icon and the name: {native:?}"
+        );
+    }
+
+    #[test]
+    fn the_title_bar_icon_decodes_to_the_128_px_app_icon() {
+        assert_eq!(super::super::icon_image().size, [128, 128]);
     }
 }
 
 #[cfg(test)]
 mod unsaved_state_tests {
-    use crate::unsaved::{Choice, Guarded, Step, answer, guard};
+    use crate::unsaved::{Guarded, guard};
     use crate::{MaterialCraftApp, state::UiState};
 
     fn app(modified: bool) -> MaterialCraftApp {
@@ -122,16 +225,17 @@ mod unsaved_state_tests {
 
     #[test]
     fn closing_all_over_unsaved_work_waits_for_an_answer() {
-        let mut a = app(true);
+        let mut a = app(false);
+        a.run("graph.node.add", serde_json::json!({"def": "levels"})).unwrap();
+        assert!(a.session.modified, "the edit modified the package");
         let before = a.session.pkg.name.clone();
-        guard(&mut a, Guarded::Menu { id: "ui.closeAll".into() });
-        assert!(a.ui.windows.unsaved.is_some());
-        assert_eq!(a.session.pkg.name, before, "nothing was replaced yet");
-        // The control channel can inspect the held action
-        let v = serde_json::to_value(&a.ui).unwrap();
-        assert_eq!(v["windows"]["unsaved"]["kind"], "menu");
+        let graphs = a.session.pkg.graphs.len();
 
-        assert_eq!(answer(&mut a.ui.windows.unsaved, Choice::Cancel), Step::Stop);
+        guard(&mut a, Guarded::Menu { id: "ui.closeAll".into() });
+        assert!(a.unsaved.is_some(), "the prompt holds the close");
+        assert_eq!((a.session.pkg.name.clone(), a.session.pkg.graphs.len()), (before.clone(), graphs), "nothing was replaced yet");
+
+        a.unsaved = None;
         assert!(a.session.modified);
         assert_eq!(a.session.pkg.name, before);
     }
@@ -141,17 +245,30 @@ mod unsaved_state_tests {
         let mut a = app(false);
         guard(&mut a, Guarded::Menu { id: "ui.closeAll".into() });
 
-        assert!(a.ui.windows.unsaved.is_none());
+        assert!(a.unsaved.is_none());
         assert!(a.session.pkg.graphs.is_empty());
         assert!(a.session.open_packages().is_empty());
     }
+}
 
+#[cfg(test)]
+mod quit_fallback_tests {
+    use super::super::menu_or_quit_fallback;
+
+    /// Guards ⌘Q's unsaved-changes check (review on #347): when AppKit refuses the menu bar, the minimal app menu
+    /// whose Quit asks first is installed instead; an installed menu bar needs none, and a failed fallback is no crash.
     #[test]
-    fn a_pending_dialog_is_not_restored_from_saved_state() {
-        let mut a = app(true);
-        guard(&mut a, Guarded::Quit);
-        let saved = serde_json::to_string(&a.ui).unwrap();
-        let back: UiState = serde_json::from_str(&saved).unwrap();
-        assert!(back.windows.unsaved.is_none());
+    fn a_refused_menu_bar_installs_the_asking_quit() {
+        let mut calls = 0;
+        assert_eq!(
+            menu_or_quit_fallback(None::<u8>, || -> Result<(), String> {
+                calls += 1;
+                Ok(())
+            }),
+            None
+        );
+        assert_eq!(calls, 1, "the fallback app menu is installed");
+        assert_eq!(menu_or_quit_fallback(Some(7u8), || -> Result<(), String> { panic!("the menu bar has its own Quit") }), Some(7));
+        assert_eq!(menu_or_quit_fallback(None::<u8>, || Err("AppKit refused")), None);
     }
 }

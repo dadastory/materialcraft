@@ -1,6 +1,7 @@
 //! Image operations shared by many nodes: Gaussian blur, Euclidean distance transform, slopes,
 //! color space helpers and blend modes.
 
+use crate::image_storage::ImageStorage;
 use craft_texture::{Image, Kind, Limits};
 use rayon::prelude::*;
 
@@ -48,7 +49,7 @@ fn limits_for(src: &Image) -> Limits {
     let mut limits = Limits::default();
     limits.max_side = limits.max_side.max(src.width()).max(src.height());
     limits.max_pixels = limits.max_pixels.max(u64::from(src.width()) * u64::from(src.height()));
-    limits.max_bytes = limits.max_bytes.max(size_of_val(src.data()) as u64);
+    limits.max_bytes = limits.max_bytes.max(src.float_plane_bytes() as u64);
     limits
 }
 
@@ -289,6 +290,8 @@ pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
     [f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0)]
 }
 
+/// The stored blend mode that interpolates all channels directly
+pub const SWITCH_BLEND_MODE: i32 = 7;
 pub const BLEND_MODES: &[&str] = &[
     "Copy",
     "Add (Linear dodge)",
@@ -314,16 +317,14 @@ pub fn blend_channel(mode: i32, b: f32, f: f32) -> f32 {
     match mode {
         1 => b + f,
         2 => b - f,
-        3 => b * f,
+        // Multiply starts at positive zero. Its weighted contribution can still be negative zero.
+        3 => b.mul_add(f, 0.0),
         4 => b + 2.0 * f - 1.0,
         5 => b.max(f),
         6 => b.min(f),
         8 => {
-            if f.abs() < 1e-6 {
-                if b > 0.0 { 1.0 } else { 0.0 }
-            } else {
-                b / f
-            }
+            // A zero divisor produces this finite HDR value even when the numerator is zero.
+            if f == 0.0 { 16_777_216.0 } else { crate::function::pixel_divide(b, f) }
         }
         9 => {
             if b < 0.5 {
@@ -366,8 +367,42 @@ pub fn blend_channel(mode: i32, b: f32, f: f32) -> f32 {
 /// `blend_alpha`: composite coverage; false preserves background alpha.
 #[inline]
 pub fn blend_px(mode: i32, bg: [f32; 4], fg: [f32; 4], opacity: f32, color_blending: i32, blend_alpha: bool, clamp: bool) -> [f32; 4] {
-    // Switch already interpolates RGBA; another alpha weight composites twice
-    let t = opacity * if mode != 7 { fg[3] } else { 1.0 };
+    if mode == SWITCH_BLEND_MODE {
+        // Switch interpolates each channel directly, including alpha.
+        let mut out = if opacity > 0.0 && opacity < 1.0 {
+            // Fractional weights flush subnormals before multiplication, after the first product and after the final add.
+            use crate::function::flush_subnormal;
+            std::array::from_fn(|k| {
+                let foreground = flush_subnormal(flush_subnormal(fg[k]) * opacity);
+                flush_subnormal(flush_subnormal(bg[k]).mul_add(1.0 - opacity, foreground))
+            })
+        } else {
+            std::array::from_fn(|k| bg[k].mul_add(1.0 - opacity, fg[k] * opacity))
+        };
+        if clamp {
+            for c in &mut out[..3] {
+                *c = c.clamp(0.0, 1.0);
+            }
+        }
+        return out;
+    }
+    if ((0..=2).contains(&mode) && color_blending == 0) || (matches!(mode, 3..=6 | 8) && color_blending != 2) {
+        // The color weights use the complement of transparency. Coverage uses the original alpha.
+        let alpha = if color_blending == 1 { 1.0 } else { 1.0 - (1.0 - fg[3]) };
+        let source_weight = alpha * opacity;
+        let background_weight = (-alpha).mul_add(opacity, 1.0);
+        let mut out = bg;
+        for k in 0..3 {
+            let color = bg[k].mul_add(background_weight, blend_channel(mode, bg[k], fg[k]) * source_weight);
+            out[k] = if clamp { color.clamp(0.0, 1.0) } else { color };
+        }
+        if blend_alpha {
+            out[3] = (1.0 - bg[3]).mul_add(fg[3] * opacity, bg[3]);
+        }
+        return out;
+    }
+
+    let t = opacity * fg[3];
     let coverage = bg[3] * (1.0 - t) + t;
     let mut o = [0.0; 4];
     for k in 0..3 {
@@ -375,12 +410,12 @@ pub fn blend_px(mode: i32, bg: [f32; 4], fg: [f32; 4], opacity: f32, color_blend
 
         // Weight before adding to preserve integer-boundary rounding
         o[k] = match color_blending {
-            1 if mode != 7 => bg[k] * (1.0 - opacity) + v * opacity,
-            2 if mode != 7 && coverage > 0.0 => {
+            1 => bg[k] * (1.0 - opacity) + v * opacity,
+            2 if coverage > 0.0 => {
                 let v = if clamp { v.clamp(0.0, 1.0) } else { v };
                 (bg[k] * bg[3] * (1.0 - t) + fg[k] * t * (1.0 - bg[3]) + v * bg[3] * t) / coverage
             }
-            2 if mode != 7 => bg[k],
+            2 => bg[k],
             3 if mode == 0 => bg[k] * (1.0 - t) + fg[k] * opacity,
             _ => bg[k] * (1.0 - t) + v * t,
         };
@@ -389,13 +424,7 @@ pub fn blend_px(mode: i32, bg: [f32; 4], fg: [f32; 4], opacity: f32, color_blend
         }
     }
 
-    o[3] = if mode == 7 {
-        bg[3] * (1.0 - opacity) + fg[3] * opacity
-    } else if blend_alpha || color_blending == 2 || (color_blending == 3 && mode == 0) {
-        coverage
-    } else {
-        bg[3]
-    };
+    o[3] = if blend_alpha || color_blending == 2 || (color_blending == 3 && mode == 0) { coverage } else { bg[3] };
 
     o
 }
@@ -409,6 +438,32 @@ pub fn gray_from(w: u32, h: u32, v: Vec<f32>) -> Result<Image, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn add_sub_blend_weights_source_color_and_coverage_separately() {
+        let background = [24.0, 5.0, 8.0, 8.0].map(|byte| byte / 255.0);
+        let foreground = [231.0, 250.0, 247.0, 8.0].map(|byte| byte / 255.0);
+        let result = blend_px(4, background, foreground, 0.5, 0, true, false);
+        assert_eq!(result.map(f32::to_bits), [0x3dda_d4cf, 0x3d0e_0b89, 0x3d3c_b8b5, 0x3d3e_bcbb]);
+    }
+
+    #[test]
+    fn multiply_blend_preserves_the_sign_after_weighting_a_zero_product() {
+        let background = [-0.0, 1.0, -0.5, 0.0];
+        for (alpha, expected) in [(0.0, [0.0, 1.0, -0.5, 0.0]), (-1.0, [-0.0, 3.0, -1.25, -1.0])] {
+            let result = blend_px(3, background, [0.0, -1.0, -0.5, alpha], 1.0, 0, true, false);
+            assert_eq!(result.map(f32::to_bits), expected.map(f32::to_bits));
+        }
+    }
+
+    #[test]
+    fn divide_blend_handles_zero_and_small_nonzero_divisors() {
+        for numerator in [-8.0, 0.0, 0.5] {
+            assert_eq!(blend_channel(8, numerator, 0.0), 16_777_216.0);
+            assert_eq!(blend_channel(8, numerator, -0.0), 16_777_216.0);
+        }
+        assert_eq!(blend_channel(8, -8.0, 1e-10), -80_000_000_000.0);
+    }
 
     #[test]
     fn color_dodge_and_burn_keep_black_and_white_backgrounds() {

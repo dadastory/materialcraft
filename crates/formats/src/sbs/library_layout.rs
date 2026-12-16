@@ -6,15 +6,11 @@
 use super::{
     LayoutFrame, LayoutItem,
     filter_map::FILTERS,
-    xml::{child_element, child_value, children_named, parse_floats},
+    xml::{child_element, child_value, children_named, parse_floats, string_parameter},
 };
 use crate::{FormatError, Result};
 use roxmltree::Node as XmlNode;
 use std::collections::HashMap;
-
-/// Bounds for hostile layouts: frames and placed nodes kept per file
-const MAX_FRAMES: usize = 4096;
-const MAX_ITEMS: usize = 65_536;
 
 /// The frames of every graph and parameter function in `bytes`, in document order
 pub fn read_layout(bytes: &[u8], uri: &str) -> Result<Vec<LayoutFrame>> {
@@ -33,7 +29,6 @@ pub(super) fn read_document(doc: &roxmltree::Document<'_>, uri: &str) -> Result<
     }
 
     let mut frames = Vec::new();
-    let mut items = 0;
     for scope in root.descendants().filter(|node| node.is_element()) {
         let function = match scope.tag_name().name() {
             "graph" if child_element(scope, "compNodes").is_some() => false,
@@ -52,10 +47,6 @@ pub(super) fn read_document(doc: &roxmltree::Document<'_>, uri: &str) -> Result<
         };
         let mut placed: Vec<(usize, [f32; 2], LayoutItem)> = Vec::new();
         for (node, at) in nodes {
-            if items >= MAX_ITEMS {
-                break;
-            }
-
             // The smallest frame holding the node wins, so nested frames keep their own nodes
             let Some(frame) = scope_frames
                 .iter()
@@ -70,7 +61,6 @@ pub(super) fn read_document(doc: &roxmltree::Document<'_>, uri: &str) -> Result<
             let item = if function { function_item(node, &dependencies) } else { graph_item(scope, node, &dependencies) };
             if let Some(item) = item {
                 placed.push((frame, at, item));
-                items += 1;
             }
         }
 
@@ -83,10 +73,6 @@ pub(super) fn read_document(doc: &roxmltree::Document<'_>, uri: &str) -> Result<
         }
 
         for ((title, _), items) in scope_frames.drain(..).zip(grouped) {
-            if frames.len() >= MAX_FRAMES {
-                break;
-            }
-
             frames.push(LayoutFrame { title, function, items });
         }
     }
@@ -108,7 +94,6 @@ fn scope_frames(scope: XmlNode) -> Vec<(String, [f32; 4])> {
             let rect = [*at.first()?, *at.get(1)?, *size.first()?, *size.get(1)?];
             (!title.is_empty() && rect[2] > 0.0 && rect[3] > 0.0).then(|| (title.chars().take(256).collect(), rect))
         })
-        .take(MAX_FRAMES)
         .collect()
 }
 
@@ -125,7 +110,7 @@ fn reference(path: &str, dependencies: &HashMap<&str, String>) -> Option<(String
     let uid = query.split('&').find_map(|pair| pair.strip_prefix("dependency="))?;
     let package = dependencies.get(uid)?.clone();
     let graph = graph.trim_matches('/');
-    (!graph.is_empty()).then(|| (graph.chars().take(1024).collect(), package))
+    (!graph.is_empty()).then(|| (graph.to_string(), package))
 }
 
 /// Translate a graph node into a library placement without cooking it.
@@ -139,7 +124,7 @@ fn graph_item(graph: XmlNode, node: XmlNode, dependencies: &HashMap<&str, String
             {
                 let resource = resource.strip_prefix("pkg:///").unwrap_or(resource);
                 let resource = resource.split_once('?').map_or(resource, |(path, _)| path);
-                return Some(LayoutItem::Bitmap { resource: resource.chars().take(1024).collect() });
+                return Some(LayoutItem::Bitmap { resource: resource.to_string() });
             }
 
             Some(LayoutItem::Atomic { filter: filter.chars().take(128).collect(), node: FILTERS.iter().find(|f| f.sbs == filter).map(|f| f.def) })
@@ -150,7 +135,6 @@ fn graph_item(graph: XmlNode, node: XmlNode, dependencies: &HashMap<&str, String
                 .into_iter()
                 .flat_map(|b| children_named(b, "outputBridging"))
                 .filter_map(|b| child_value(b, "identifier"))
-                .take(64)
                 .map(str::to_string)
                 .collect();
             Some(LayoutItem::Instance { package, graph, outputs })
@@ -189,16 +173,6 @@ fn function_item(node: XmlNode, dependencies: &HashMap<&str, String>) -> Option<
     Some(LayoutItem::FunctionInstance { package, graph })
 }
 
-/// Read a named static string parameter from an atomic filter.
-fn string_parameter<'a>(filter: XmlNode<'a, '_>, name: &str) -> Option<&'a str> {
-    child_element(filter, "parameters")
-        .into_iter()
-        .flat_map(|parameters| children_named(parameters, "parameter"))
-        .find(|parameter| child_value(*parameter, "name") == Some(name))
-        .and_then(|parameter| child_element(parameter, "paramValue"))
-        .and_then(|value| child_value(value, "constantValueString"))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -231,6 +205,18 @@ mod tests {
           <GUIObject><type v="COMMENT"/><GUILayout><gpos v="400 0 0"/><size v="160 200"/></GUILayout><title v="3D view - HDRI environments"/></GUIObject>
           <GUIObject><type v="COMMENT"/><GUILayout><gpos v="0 0 0"/><size v="10 10"/></GUILayout></GUIObject>
         </GUIObjects></graph></content></package>"#;
+
+    #[test]
+    fn library_tiles_resolve_the_full_folder_path_for_graphs_and_bitmaps() {
+        let folder = "nested_group/".repeat(100);
+        let graph = format!("{folder}perlin_noise");
+        let bitmap = format!("Resources/{folder}studio");
+        let layout = LAYOUT.replace("perlin_noise", &graph).replace("Resources/studio", &bitmap);
+        let frames = read_layout(layout.as_bytes(), "sbs://layout.sbs").unwrap();
+        let items: Vec<_> = frames.iter().flat_map(|frame| &frame.items).collect();
+        assert!(items.iter().any(|item| matches!(item, LayoutItem::Instance { graph: path, .. } if path == &graph)));
+        assert!(items.iter().any(|item| matches!(item, LayoutItem::Bitmap { resource } if resource == &bitmap)));
+    }
 
     /// Frames preserve spatial ordering and distinguish material and function entries.
     #[test]

@@ -122,14 +122,13 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     }
     let instance =
         GraphInstance { label: graph.display_name().into(), defaults: Default::default(), package: file.into(), graph: graph.sbs_path(), inputs, outputs };
-    let at =
-        crate::graph_grid::snap_position(point(parameters, "at").unwrap_or([0.0; 2]), parameters.get("snapToGrid").and_then(Value::as_bool).unwrap_or(false));
+    let at = crate::graph_grid::snap_position(
+        point(parameters, "at").unwrap_or([0.0; 2]),
+        session.snap_grid(parameters.get("snapToGrid").and_then(Value::as_bool).unwrap_or(false)),
+    );
     session.edit("Add graph instance", |session| {
         if let Some(target) = target {
             let mut function = target.current(session)?.clone();
-            if function.nodes.len() >= 4096 {
-                return Err(bad(COMMAND, "function exceeds the 4096-node limit"));
-            }
             let id = function.next_id();
             function.nodes.push(materialcraft_core::FunctionNode {
                 id,

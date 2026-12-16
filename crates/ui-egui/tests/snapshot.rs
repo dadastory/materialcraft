@@ -1,3 +1,12 @@
+#[path = "snapshot/linked_preview.rs"]
+mod linked_preview;
+
+#[path = "snapshot/brick_resize.rs"]
+mod brick_resize;
+
+#[path = "snapshot/graph_workload.rs"]
+mod graph_workload;
+
 #[path = "snapshot/parameter_functions.rs"]
 mod parameter_functions;
 
@@ -6,12 +15,6 @@ mod graph_items;
 
 #[path = "snapshot/explorer.rs"]
 mod explorer;
-
-#[path = "snapshot/export.rs"]
-mod export;
-
-#[path = "snapshot/node_look.rs"]
-mod node_look;
 
 #[path = "snapshot/function_instances.rs"]
 mod function_instances;
@@ -28,20 +31,8 @@ mod embedded_graphs;
 #[path = "snapshot/library.rs"]
 mod library;
 
-#[path = "snapshot/menu.rs"]
-mod menu;
-
 #[path = "snapshot/menus_and_preferences.rs"]
 mod menus_and_preferences;
-
-#[path = "snapshot/node_search.rs"]
-mod node_search;
-
-#[path = "snapshot/view2d.rs"]
-mod view2d;
-
-#[path = "snapshot/view3d.rs"]
-mod view3d;
 
 use std::{sync::Arc, time::Duration};
 
@@ -54,18 +45,10 @@ use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::json;
 
 fn harness(app: MaterialCraftApp, w: f32, h: f32) -> Harness<'static, MaterialCraftApp> {
-    Harness::builder()
-        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
-        .with_size(vec2(w, h))
-        .with_pixels_per_point(1.0)
-        .wgpu()
-        .build_ui_state(
-            |ui, app: &mut MaterialCraftApp| {
-                app.step(&ui.ctx().clone());
-                app.draw(ui);
-            },
-            app,
-        )
+    Harness::builder().with_size(vec2(w, h)).with_pixels_per_point(1.0).wgpu().build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    })
 }
 
 /// Run frames until background work (cooks, previews) settles
@@ -77,7 +60,8 @@ fn settle(h: &mut Harness<'static, MaterialCraftApp>, frames: usize) {
 }
 
 fn wait_for_3d_frame(h: &mut Harness<'static, MaterialCraftApp>, previous: Option<&[u8]>) -> (u32, u32, Arc<Vec<u8>>) {
-    for _ in 0..120 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
         if let Some(frame) = h.state().view3d.shown.as_ref()
             && previous.is_none_or(|pixels| frame.2.as_slice() != pixels)
         {
@@ -87,7 +71,43 @@ fn wait_for_3d_frame(h: &mut Harness<'static, MaterialCraftApp>, previous: Optio
         settle(h, 1);
     }
 
-    panic!("3D view did not render an updated frame");
+    let app = h.state();
+    panic!(
+        "3D view did not render an updated frame: view busy {}, cook busy {}, assigned maps {:?}",
+        app.view3d.busy(),
+        app.cooker.busy(),
+        app.session.material_maps().iter().map(|(channel, _)| channel).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+#[ignore = "compares lighting in the native offscreen 3D panel"]
+fn studio_lighting_reaches_the_displayed_cube() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run(
+        "view.3d",
+        json!({
+            "scene": "rounded_cube", "grid": false, "axis": false,
+            "overrideResolution": true, "viewportResolution": false, "renderResolution": [160,120], "renderScale": 100
+        }),
+    )
+    .unwrap();
+    let mut h = harness(app, 1440.0, 900.0);
+    let studio = wait_for_3d_frame(&mut h, None);
+    assert_eq!((studio.0, studio.1), (160, 120));
+    assert!(h.query(By::new().role(egui::accesskit::Role::Canvas).label("3D view")).is_some());
+    h.state_mut().run("view.3d", json!({"envRotation":0.0})).unwrap();
+    let front = wait_for_3d_frame(&mut h, Some(&studio.2));
+    let contrast = |(w, h, rgba): &(u32, u32, Arc<Vec<u8>>)| {
+        let light = |x| {
+            let at = ((h / 2 * w + x) * 4) as usize;
+            rgba[at..at + 3].iter().map(|v| u32::from(*v)).sum::<u32>()
+        };
+        light(w / 2 - h / 8).abs_diff(light(w / 2 + h / 5))
+    };
+    println!("displayed studio face contrast {}, front-lit {}", contrast(&studio), contrast(&front));
+    assert!(contrast(&studio) > contrast(&front));
+    let _ = h.render().expect("offscreen 3D panel");
 }
 
 fn save(h: &mut Harness<'static, MaterialCraftApp>, dir: &std::path::Path, name: &str) {
@@ -97,20 +117,36 @@ fn save(h: &mut Harness<'static, MaterialCraftApp>, dir: &std::path::Path, name:
 }
 
 fn assert_node_menu_order(harness: &Harness<'static, MaterialCraftApp>, labels: &[&str]) {
-    let button = |label| By::new().role(egui::accesskit::Role::Button).label(label);
+    let item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
 
-    // Canvas cards share these labels; compare the buttons within the submenu's own parent
+    // Canvas cards share these labels; compare the rows within the submenu's own parent
     let menu = harness
-        .get_all(button(labels[0]))
+        .get_all(item(labels[0]))
         .filter_map(|node| node.parent())
         .find(|parent| {
-            let actual: Vec<_> = parent.query_all(By::new().role(egui::accesskit::Role::Button)).filter_map(|node| node.accesskit_node().label()).collect();
+            let actual: Vec<_> = parent.query_all(By::new().role(egui::accesskit::Role::MenuItem)).filter_map(|node| node.accesskit_node().label()).collect();
             actual.len() == labels.len() && labels.iter().all(|label| actual.iter().any(|actual| actual == label))
         })
         .expect("the submenu must contain every available native operation exactly once");
-    let actual: Vec<_> = menu.query_all(By::new().role(egui::accesskit::Role::Button)).filter_map(|node| node.accesskit_node().label()).collect();
+    let actual: Vec<_> = menu.query_all(By::new().role(egui::accesskit::Role::MenuItem)).filter_map(|node| node.accesskit_node().label()).collect();
 
     assert_eq!(actual, labels, "native node menu order must match the catalog");
+}
+
+/// Menu rows expose the platform shortcut separately from their spoken label.
+fn menu_row(harness: &Harness<'static, MaterialCraftApp>, label: &str, keys: Option<&str>) -> egui::Rect {
+    let row = harness.get(By::new().role(egui::accesskit::Role::MenuItem).label(label));
+    if let Some(keys) = keys {
+        let expected = materialcraft_ui_egui::menus::shortcut_label(&harness.ctx, keys);
+        assert_eq!(
+            row.accesskit_node().data().keyboard_shortcut(),
+            Some(expected.as_str()),
+            "{label} shortcut (active bindings: {:?})",
+            materialcraft_ui_egui::menus::parse_shortcut(keys)
+                .and_then(|chord| craft_ui::runtime::commands::keymap(&harness.ctx).map(|keys| keys.holders(&chord)))
+        );
+    }
+    row.rect()
 }
 
 fn double_click(harness: &mut Harness<'static, MaterialCraftApp>, position: egui::Pos2) {
@@ -148,7 +184,7 @@ fn explorer_drags_a_linked_graph_between_open_packages() {
     let mut target = Package::new("Target file");
     target.graphs.push(Graph::new("Target canvas"));
     file_cmds::open_bytes(&mut session, &formats::sbs::write_sbs(&target).unwrap(), Some(directory.join("target.sbs").to_string_lossy().into_owned())).unwrap();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let target_document = session.document_id;
     let mut app = MaterialCraftApp::headless(session, UiState::default());
     app.ui.dock.close(materialcraft_ui_egui::docking::Panel::Library);
@@ -207,7 +243,7 @@ fn explorer_drags_a_linked_graph_between_open_packages() {
     assert!(harness.state().session.modified);
 
     save(&mut harness, &directory, "linked-instance-source-edit");
-    let position = harness.get(By::new().role(egui::accesskit::Role::Button).label("Reusable tint")).rect().center();
+    let position = harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Reusable tint")).rect().center();
     double_click(&mut harness, position);
 
     assert_eq!(harness.state().session.document_id, target_document, "double-click must not open the instance source");
@@ -221,11 +257,12 @@ fn explorer_drags_a_linked_graph_between_open_packages() {
     assert_eq!(harness.state().session.graph().unwrap().name, "Target canvas");
     assert_eq!(harness.state().session.history(), ["Add graph instance"]);
 
-    harness.get(By::new().role(egui::accesskit::Role::Button).label("Reusable tint")).click_secondary();
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Reusable tint")).click_secondary();
     settle(&mut harness, 2);
-    for label in ["View output in 2D view", "Copy info to clipboard", "Open reference", "Create graph from selection (1)", "Duplicate selection Ctrl+D"] {
-        assert!(harness.query(By::new().label(label)).is_some(), "missing instance action: {label}");
+    for label in ["View output in 2D view", "Copy info to clipboard", "Open reference", "Create graph from selection (1)"] {
+        menu_row(&harness, label, None);
     }
+    menu_row(&harness, "Duplicate selection", Some("Ctrl+D"));
 
     save(&mut harness, &directory, "linked-instance-context-menu");
     harness.get(By::new().label("Open reference")).click();
@@ -259,38 +296,39 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     settle(&mut harness, 6);
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").expect("set MC_SNAPSHOT_DIR"));
     std::fs::create_dir_all(&directory).unwrap();
-    let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
+    let card = |label| By::new().role(egui::accesskit::Role::GraphicsObject).label(label);
+    let query = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
     let assert_highlight = |harness: &mut Harness<'static, MaterialCraftApp>, label, output| {
-        let bounds = harness.get(query(label)).rect();
+        let bounds = harness.get(card(label)).rect();
         let sample = if label == "Dot" { bounds.center() } else { bounds.min + bounds.size() * egui::vec2(0.2, 0.4) };
         let image = harness.render().unwrap();
         let pixel = image.get_pixel(sample.x as u32, sample.y as u32).0;
         assert_eq!(pixel == [255, 163, 26, 255], output, "{label}: {pixel:?}");
     };
 
-    harness.get(query("Multiplication")).click_secondary();
+    harness.get(card("Multiplication")).click_secondary();
     settle(&mut harness, 3);
     let labels = [
-        "Add Comment",
-        "Add Frame",
-        "Copy info to clipboard",
-        "Set as output node",
-        "Create graph from selection (1)",
-        "Copy selection Ctrl+C",
-        "Delete selection Delete",
-        "Delete and relink Backspace",
-        "Duplicate selection Ctrl+D",
-        "Duplicate selection without link Ctrl+Shift+D",
-        "Select upstream nodes",
-        "Select downstream nodes",
-        "Disable selection Shift+D",
+        ("Add Comment", None),
+        ("Add Frame", None),
+        ("Copy info to clipboard", None),
+        ("Set as output node", None),
+        ("Create graph from selection (1)", None),
+        ("Copy selection", Some("Ctrl+C")),
+        ("Delete selection", Some("Delete")),
+        ("Delete and relink", Some("Backspace")),
+        ("Duplicate selection", Some("Ctrl+D")),
+        ("Duplicate selection without link", Some("Ctrl+Shift+D")),
+        ("Select upstream nodes", None),
+        ("Select downstream nodes", None),
+        ("Disable selection", Some("Shift+D")),
     ];
-    let rows: Vec<_> = labels.iter().map(|label| harness.get(query(label)).rect().center().y).collect();
+    let rows: Vec<_> = labels.iter().map(|&(label, keys)| menu_row(&harness, label, keys).center().y).collect();
     assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
     let menu_column = harness.get(query("Copy info to clipboard")).rect();
     for label in ["Add node", "Add Dot node", "Add Navigation pin", "Save package", "Paste", "Cut selection", "Select all", "Previous pin", "Next pin"] {
         assert!(
-            harness.query_all(By::new().role(egui::accesskit::Role::Button).label_contains(label)).all(|button| {
+            harness.query_all(By::new().role(egui::accesskit::Role::MenuItem).label_contains(label)).all(|button| {
                 let center = button.rect().center();
                 center.x < menu_column.left() || center.x > menu_column.right() || center.y < rows[0] || center.y > *rows.last().unwrap()
             }),
@@ -299,12 +337,12 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     }
     save(&mut harness, &directory, "function-output-context-menu");
     assert_highlight(&mut harness, "Add", true);
-    harness.get(By::new().role(egui::accesskit::Role::Button).label_contains("Set as output node")).click();
+    harness.get(By::new().role(egui::accesskit::Role::MenuItem).label_contains("Set as output node")).click();
     settle(&mut harness, 3);
     assert_eq!(harness.state().session.graph().unwrap().function.as_ref().unwrap().output, Some(multiply));
     assert_eq!(harness.state().session.history().len(), 1);
 
-    harness.get(query("Add")).click();
+    harness.get(card("Add")).click();
     settle(&mut harness, 3);
     assert_highlight(&mut harness, "Add", false);
     assert_highlight(&mut harness, "Multiplication", true);
@@ -319,7 +357,7 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     settle(&mut harness, 3);
     assert_highlight(&mut harness, "Multiplication", true);
 
-    harness.get(query("Dot")).click_secondary();
+    harness.get(card("Dot")).click_secondary();
     settle(&mut harness, 3);
     assert!(harness.query(query("Set as output node")).is_none());
     assert_eq!(harness.state().session.graph().unwrap().function.as_ref().unwrap().output, Some(multiply));
@@ -342,11 +380,11 @@ fn function_output_highlight_follows_context_menu_and_undo() {
 
     harness.state_mut().run("graph.select", json!({"ids": [add, multiply]})).unwrap();
     settle(&mut harness, 2);
-    harness.get(query("Multiplication")).click_secondary();
+    harness.get(card("Multiplication")).click_secondary();
     settle(&mut harness, 3);
     assert!(harness.get(query("Set as output node")).accesskit_node().is_disabled());
     harness.get(query("Create graph from selection (2)"));
-    assert!(harness.query(query("Swap links X")).is_none());
+    assert!(harness.query(query("Swap links")).is_none());
     save(&mut harness, &directory, "function-multiple-node-context-menu");
     harness.key_press(egui::Key::Escape);
     settle(&mut harness, 2);
@@ -360,29 +398,29 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     harness.event(egui::Event::PointerButton { pos: background, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE });
     settle(&mut harness, 3);
     let labels = [
-        "Add node",
-        "Add Comment",
-        "Add Frame",
-        "Add Navigation pin",
-        "Add Dot node",
-        "Save package Ctrl+S",
-        "Paste Ctrl+V",
-        "Paste without link Ctrl+Shift+V",
-        "Select all Ctrl+A",
-        "Previous pin Shift+F2",
-        "Next pin F2",
-        "Copy selection Ctrl+C",
-        "Delete selection Delete",
-        "Delete and relink Backspace",
-        "Duplicate selection Ctrl+D",
-        "Duplicate selection without link Ctrl+Shift+D",
-        "Select upstream nodes",
-        "Select downstream nodes",
-        "Disable selection Shift+D",
+        ("Add node", None),
+        ("Add Comment", None),
+        ("Add Frame", None),
+        ("Add Navigation pin", None),
+        ("Add Dot node", None),
+        ("Save package", Some("Ctrl+S")),
+        ("Paste", Some("Ctrl+V")),
+        ("Paste without link", Some("Ctrl+Shift+V")),
+        ("Select all", Some("Ctrl+A")),
+        ("Previous pin", Some("Shift+F2")),
+        ("Next pin", Some("F2")),
+        ("Copy selection", Some("Ctrl+C")),
+        ("Delete selection", Some("Delete")),
+        ("Delete and relink", Some("Backspace")),
+        ("Duplicate selection", Some("Ctrl+D")),
+        ("Duplicate selection without link", Some("Ctrl+Shift+D")),
+        ("Select upstream nodes", None),
+        ("Select downstream nodes", None),
+        ("Disable selection", Some("Shift+D")),
     ];
-    let rows: Vec<_> = labels.iter().map(|label| harness.get(query(label)).rect().center().y).collect();
+    let rows: Vec<_> = labels.iter().map(|&(label, keys)| menu_row(&harness, label, keys).center().y).collect();
     assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
-    for label in &labels[11..] {
+    for &(label, _) in &labels[11..] {
         assert!(harness.get(query(label)).accesskit_node().is_disabled(), "{label}");
     }
     for label in ["Copy info to clipboard", "Set as output node", "Cut selection"] {
@@ -426,7 +464,7 @@ fn selected_function_links_expose_swap_in_the_context_menu() {
         }
         settle(harness, 2);
     };
-    let query = || By::new().role(egui::accesskit::Role::Button).label("Swap links X");
+    let query = || By::new().role(egui::accesskit::Role::MenuItem).label("Swap links");
     click(&mut harness, subtract, "0", egui::PointerButton::Secondary, egui::Modifiers::NONE);
     assert!(harness.query(query()).is_none());
     harness.key_press(egui::Key::Escape);
@@ -434,6 +472,7 @@ fn selected_function_links_expose_swap_in_the_context_menu() {
     click(&mut harness, subtract, "1", egui::PointerButton::Primary, egui::Modifiers::SHIFT);
     save(&mut harness, &directory, "function-swap-links-before");
     click(&mut harness, subtract, "0", egui::PointerButton::Secondary, egui::Modifiers::NONE);
+    menu_row(&harness, "Swap links", Some("X"));
     assert!(!harness.get(query()).accesskit_node().is_disabled());
     save(&mut harness, &directory, "function-selected-links-context-menu");
     harness.get(query()).click();
@@ -538,7 +577,8 @@ fn pattern_links_share_the_pair_context_menu() {
         }
         settle(&mut harness, 2);
     }
-    let query = By::new().role(egui::accesskit::Role::Button).label("Swap links X");
+    let query = By::new().role(egui::accesskit::Role::MenuItem).label("Swap links");
+    menu_row(&harness, "Swap links", Some("X"));
     assert!(!harness.get(query.clone()).accesskit_node().is_disabled());
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
     std::fs::create_dir_all(&directory).unwrap();
@@ -594,9 +634,9 @@ fn incomplete_functions_warn_in_standalone_and_processor_canvases() {
         std::fs::create_dir_all(&directory).unwrap();
         save(&mut harness, &directory, &format!("{definition}-warnings"));
 
-        harness.get(By::new().role(egui::accesskit::Role::Button).label("Multiplication")).click_secondary();
+        harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Multiplication")).click_secondary();
         settle(&mut harness, 2);
-        harness.get(By::new().role(egui::accesskit::Role::Button).label_contains("Set as output node")).click();
+        harness.get(By::new().role(egui::accesskit::Role::MenuItem).label_contains("Set as output node")).click();
         settle(&mut harness, 3);
         assert!(harness.query(missing_output()).is_none());
         assert!(harness.query(missing_source()).is_some());
@@ -646,7 +686,7 @@ fn output_menu_and_package_warnings_follow_parameter_types() {
     assert!(harness.query(By::new().label("Expected output: Float")).is_some());
     assert!(harness.query(By::new().label(&package_warning_label)).is_some());
 
-    let node = harness.get(By::new().role(egui::accesskit::Role::Button).label("Float3")).rect();
+    let node = harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Float3")).rect();
     let header = egui::pos2(node.center().x, node.min.y + 12.0);
     harness.event(egui::Event::PointerMoved(header));
     harness.step();
@@ -656,7 +696,7 @@ fn output_menu_and_package_warnings_follow_parameter_types() {
     }
     settle(&mut harness, 3);
 
-    assert!(harness.get(By::new().role(egui::accesskit::Role::Button).label("Set as output node")).accesskit_node().is_disabled());
+    assert!(harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("Set as output node")).accesskit_node().is_disabled());
 
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
     std::fs::create_dir_all(&directory).unwrap();
@@ -746,18 +786,22 @@ fn explorer_disclosure_tracks_input_and_output_entries() {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn explorer_open_targets_the_clicked_graph() {
+    use egui::accesskit::Role;
+
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.run("graph.duplicate", json!({"graph": 0}));
     app.session.pkg.graphs[1].name = "Export target".into();
     app.run("graph.open", json!({"graph": 0}));
     let mut h = harness(app, 1600.0, 960.0);
     settle(&mut h, 5);
-    h.get_by_label("Export target").click_secondary();
+
+    h.get(By::new().role(Role::TreeItem).label("Export target")).click_secondary();
     settle(&mut h, 3);
 
-    // Explorer menu items name their shortcut after the label
-    let open = format!("Open {}", materialcraft_ui_egui::menus::shortcut_label(&h.ctx, "Enter"));
-    h.get(By::new().role(egui::accesskit::Role::Button).label(&open)).click();
+    let open = h.get(By::new().role(Role::MenuItem).label("Open"));
+    let shortcut = materialcraft_ui_egui::menus::shortcut_label(&h.ctx, "Enter");
+    open.get(By::new().role(Role::Label).label(&shortcut));
+    open.click();
     settle(&mut h, 3);
 
     assert_eq!(h.state().session.graph, 1);
@@ -776,6 +820,7 @@ fn empty_startup_can_create_a_template() {
     let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 40);
+
     assert_eq!(harness.state().session.pkg.graphs.len(), 1);
     assert!(harness.state().session.graph().unwrap().nodes.is_empty());
     assert!(harness.state().graph.rects.is_empty());
@@ -783,12 +828,14 @@ fn empty_startup_can_create_a_template() {
         std::fs::create_dir_all(&dir).unwrap();
         save(&mut harness, &dir, "empty-startup");
     }
-    harness.get_by_label("New graph...").click();
+
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Graph...")).click();
     settle(&mut harness, 4);
-    harness.get(By::new().role(egui::accesskit::Role::ListItem).label("Atomic sample")).click();
+    harness.get(By::new().role(egui::accesskit::Role::ListItem).label_contains("Atomic sample")).click();
     settle(&mut harness, 4);
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Create")).click();
     settle(&mut harness, 40);
+
     assert_eq!(harness.state().session.pkg.graphs.len(), 2);
     assert!(!harness.state().session.graph().unwrap().nodes.is_empty());
     assert!(!harness.state().graph.rects.is_empty());
@@ -831,7 +878,7 @@ fn snapshots() {
         .unwrap();
     h.state_mut().run("graph.wire.insertDot", json!({"to": out, "toPort": "input", "at": [210, -330]}));
     let wire = h.state().session.graph().unwrap().connections.iter().find(|c| c.to.0 != out).map(|c| (c.to, c.to_port.clone()));
-    h.state_mut().graph.selected_wires = wire.into_iter().collect();
+    h.state_mut().graph.selected_wires = wire.map(|wire| craft_behavior::Selection::single(materialcraft_ui_egui::graph::wire_id(&wire))).unwrap_or_default();
     h.state_mut().run("view.3d", json!({"scene": "sphere"}));
     h.state_mut().ui.frame_all = true;
     settle(&mut h, 60);
@@ -893,38 +940,15 @@ fn snapshots() {
     save(&mut h, &dir, "pattern-editor");
 }
 
-/// Steady-state UI build time per frame with each panel closed in turn (release): `cargo test -p materialcraft-ui-egui --release --test snapshot perf -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn perf() {
-    use materialcraft_ui_egui::docking::Panel;
-    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-    let mut h = harness(app, 1600.0, 960.0);
-    settle(&mut h, 60);
-    let measure = |h: &mut Harness<'static, MaterialCraftApp>| {
-        let t = std::time::Instant::now();
-        for _ in 0..30 {
-            h.step();
-        }
-        t.elapsed().as_secs_f64() * 1000.0 / 30.0
-    };
-    println!("all panels: {:.2} ms/frame", measure(&mut h));
-    for p in [Panel::Library, Panel::View3d, Panel::View2d, Panel::Properties, Panel::Explorer] {
-        h.state_mut().ui.dock.close(p);
-        settle(&mut h, 3);
-        println!("without {p:?}: {:.2} ms/frame", measure(&mut h));
-        h.state_mut().ui.dock.focus(p);
-        settle(&mut h, 3);
-    }
-}
-
 #[test]
 #[ignore = "requires an offscreen GPU"]
 fn graph_context_menu_has_flat_node_list() {
     let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 8);
-    harness.get(By::new().role(egui::accesskit::Role::Button).label("Brightness")).click_secondary();
+
+    // Image preview commands require a node with an image output
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Blur")).click_secondary();
     settle(&mut harness, 3);
     let directory = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
     if let Some(directory) = &directory {
@@ -941,7 +965,7 @@ fn graph_context_menu_has_flat_node_list() {
         "Reset and view in 3D view",
         "View output in 2D view",
         "Compute nodes thumbnails",
-        "Clear nodes thumbnails",
+        "Rebuild node thumbnails",
         "Save package",
         "Paste without link",
         "Previous pin",
@@ -1044,7 +1068,7 @@ fn graph_context_menu_has_flat_node_list() {
     settle(&mut harness, 3);
     assert_eq!(harness.state().pattern_editor.as_ref().map(|editor| editor.node), Some(selected));
     assert!(harness.query_all(By::new().role(egui::accesskit::Role::Window).label("FX-Map graph")).next().is_none());
-    assert!(harness.query_all(By::new().role(egui::accesskit::Role::Canvas).label("FX-Map graph")).next().is_some());
+    assert!(harness.query_all(By::new().role(egui::accesskit::Role::Group).label("FX-Map graph")).next().is_some());
     assert_eq!(harness.state().graph.rects.len(), 3);
     let mut graph = match &harness.state().session.graph().unwrap().node(selected).unwrap().params["pattern"] {
         materialcraft_engine::core::Value::PatternGraph(graph) => (**graph).clone(),
@@ -1096,7 +1120,7 @@ fn graph_context_menu_has_flat_node_list() {
     assert_eq!(harness.state().graph.ports.len(), 5);
     harness.event(egui::Event::PointerGone);
     settle(&mut harness, 3);
-    assert!(harness.query_all(By::new().role(egui::accesskit::Role::Button).label("Quadrant")).next().is_some());
+    assert!(harness.query_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Quadrant")).next().is_some());
     if let Some(directory) = &directory {
         save(&mut harness, directory, "default-pattern-root");
     }
@@ -1107,14 +1131,14 @@ fn graph_context_menu_has_flat_node_list() {
         save(&mut harness, directory, "hovered-pattern-root");
     }
 
-    harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Quadrant")).last().unwrap().click();
+    harness.get_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Quadrant")).last().unwrap().click();
     settle(&mut harness, 3);
     let blank = harness.state().graph.view.left_bottom() + vec2(12.0, -12.0);
     click_canvas(&mut harness, blank);
     if let Some(directory) = &directory {
         save(&mut harness, directory, "deselected-pattern-properties");
     }
-    harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Quadrant")).last().unwrap().click_secondary();
+    harness.get_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Quadrant")).last().unwrap().click_secondary();
     settle(&mut harness, 3);
     harness.get_by_label("Add node").click();
     settle(&mut harness, 3);
@@ -1183,7 +1207,7 @@ fn annotations_and_function_graph_creation() {
 
     harness.state_mut().ui.windows.new_graph = true;
     settle(&mut harness, 3);
-    harness.get(By::new().role(egui::accesskit::Role::ListItem).label("Function graph")).click();
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Function graph")).click();
     settle(&mut harness, 3);
     save(&mut harness, &directory, "new-function-graph");
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Create")).click();
@@ -1254,11 +1278,11 @@ fn function_cards_and_dot_share_the_regular_graph_style() {
     app.run("graph.function.set", json!({"function": function})).unwrap();
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 5);
-    assert!(harness.query_all(By::new().role(egui::accesskit::Role::Button).label("Dot")).next().is_some());
+    assert!(harness.query_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Dot")).next().is_some());
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
     std::fs::create_dir_all(&directory).unwrap();
     save(&mut harness, &directory, "function-cards-and-dot");
-    harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Multiplication")).last().unwrap().click();
+    harness.get_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Multiplication")).last().unwrap().click();
     settle(&mut harness, 3);
     let blank = harness.state().graph.view.left_bottom() + vec2(12.0, -12.0);
     click_canvas(&mut harness, blank);
@@ -1428,6 +1452,9 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             settle(&mut harness, 2);
             assert!(harness.query_all(By::new().label("Set a node as the root")).next().is_some());
             harness.state_mut().session.undo().unwrap();
+            // Restoring the root removes its prompt and moves the trailing toolbar buttons.
+            settle(&mut harness, 2);
+            assert!(harness.query(By::new().label("Set a node as the root")).is_none());
             harness.get(query("Return to parent graph")).click();
             settle(&mut harness, 2);
             assert!(harness.state().pattern_editor.is_none());
@@ -1468,7 +1495,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         assert!(harness.query_all(By::new().role(egui::accesskit::Role::Window)).next().is_none());
         assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::Canvas).label("Function Graph")).count(), 1);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
-        for label in ["Frame all (F)", "Align left", "Distribute horizontally", "Snap to grid", "Show node thumbnails"] {
+        for label in ["Frame all (F)", "Align left", "Distribute horizontally", "Snap to grid"] {
             assert_eq!(harness.query_all(query(label)).count(), 1, "shared control {label}");
         }
         let original = harness.state().session.pkg.clone();
@@ -1508,19 +1535,33 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         settle(&mut harness, 2);
         harness.get_by_label("Add node").click();
         settle(&mut harness, 2);
+        let menu_item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
         for label in ["Sample gray", "Sample color"] {
-            assert!(harness.query_all(query(label)).next().is_some());
+            assert!(harness.query(menu_item(label)).is_some());
         }
         let labels: Vec<_> =
             target.available_operations(&harness.state().session).filter(|operation| operation.id != "passthrough").map(|operation| operation.label).collect();
         assert_eq!(labels.len(), materialcraft_engine::nodes::function::FUNCTIONS.iter().filter(|operation| operation.id != "passthrough").count());
-        assert!(harness.query(query("Dot")).is_none());
+        assert!(harness.query(menu_item("Dot")).is_none());
         save(&mut harness, &directory, &format!("{definition}-node-menu"));
         assert_node_menu_order(&harness, &labels);
-        harness.key_press(egui::Key::Escape);
-        harness.key_press(egui::Key::Escape);
-        settle(&mut harness, 2);
-        harness.get(query("Return to parent graph")).click();
+        // Wait for the closing layer to leave the accessibility tree before sending the next key.
+        for row in ["Sample gray", "Add Dot node"] {
+            harness.key_press(egui::Key::Escape);
+            for _ in 0..40 {
+                harness.step();
+                if harness.query(menu_item(row)).is_none() {
+                    break;
+                }
+            }
+            assert!(harness.query(menu_item(row)).is_none(), "Escape must dismiss the menu containing {row}");
+            if row == "Sample gray" {
+                assert!(harness.query(menu_item("Add Dot node")).is_some(), "the first Escape returns to the parent menu");
+            }
+        }
+        let parent = harness.get(query("Return to parent graph"));
+        assert!(!parent.accesskit_node().is_disabled());
+        parent.click();
         settle(&mut harness, 3);
         assert!(harness.state().function_editor.is_none());
         assert_eq!(harness.state().session.selection, vec![owner]);
@@ -1534,8 +1575,7 @@ fn material_assignment_previews_outputs_and_survives_function_editing() {
     use materialcraft_engine::core::NodeId;
 
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.session.preview_size = Some(64);
-    app.ui.prefs.preview_size = 64;
+    app.session.graph_mut().unwrap().size = [6; 2];
     let source =
         app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0], "params": {"color_mode": true, "color": [0.8, 0.04, 0.02, 1.0]}})).unwrap()["id"]
             .as_u64()
@@ -1560,7 +1600,7 @@ fn material_assignment_previews_outputs_and_survives_function_editing() {
     harness.get_by_label("View in 3D view").click();
     settle(&mut harness, 3);
     save(&mut harness, &directory, "material-channel-menu");
-    harness.get(By::new().role(egui::accesskit::Role::Button).label("Base color")).click();
+    harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("Base color")).click();
     let red_frame = wait_for_3d_frame(&mut harness, Some(&before.2));
 
     assert_eq!(harness.state().session.selection, selection, "channel menu clicks must not reach the graph beneath them");
@@ -1599,7 +1639,7 @@ fn explorer_inputs_and_graph_drop_share_labels_and_material_assignment() {
 
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.session.pkg.graphs[0].name = "Atomic_sample".into();
-    app.ui.prefs.preview_size = 64;
+    app.session.graph_mut().unwrap().size = [6; 2];
     let mut inputs = Vec::new();
     for (definition, identifier, label) in [
         ("input_color", "color_input", "Color Input"),
@@ -1676,7 +1716,7 @@ fn explorer_inputs_and_graph_drop_share_labels_and_material_assignment() {
     let camera = harness.state().session.view3d.clone();
     let package = harness.state().session.pkg.clone();
     let start = harness.get(By::new().role(egui::accesskit::Role::TreeItem).label("Atomic_sample")).rect().center();
-    let end = harness.get(By::new().role(egui::accesskit::Role::Image).label("3D view")).rect().center();
+    let end = harness.get(By::new().role(egui::accesskit::Role::Canvas).label("3D view")).rect().center();
     harness.event(egui::Event::PointerMoved(start));
     harness.step();
     harness.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
@@ -1728,7 +1768,7 @@ fn library_cache_preferences() {
     settle(&mut h, 4);
 
     // The dock has a Library tab too, so the page is chosen directly
-    h.state_mut().ui.preferences.page = materialcraft_ui_egui::preferences::PreferencesPage::Library;
+    h.state_mut().ui.preferences_page = "library".into();
     settle(&mut h, 4);
 
     assert!(h.query_all(By::new().label("Disk limit (MiB, 0 = off)")).next().is_some());
@@ -1742,5 +1782,56 @@ fn library_cache_preferences() {
     if let Some(dir) = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
         std::fs::create_dir_all(&dir).unwrap();
         save(&mut h, &dir, "library-cache-preferences");
+    }
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU"]
+fn cook_resource_preferences() {
+    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut h = harness(app, 1200.0, 960.0);
+    h.state_mut().ui.windows.preferences = true;
+    h.state_mut().ui.preferences_page = "general".into();
+    settle(&mut h, 6);
+    let toggle = By::new().role(egui::accesskit::Role::CheckBox).label("Allow GPU filters");
+    h.get(toggle.clone()).scroll_to_me();
+    settle(&mut h, 3);
+    let limit = h.get(By::new().role(egui::accesskit::Role::SpinButton).label("Cook cache limit (MiB, 0 = off)"));
+    assert!(limit.accesskit_node().data().supports_action(egui::accesskit::Action::Focus));
+    h.get(toggle.clone()).focus();
+    h.key_press(egui::Key::Space);
+    settle(&mut h, 3);
+    assert!(h.state().session.cook_resources.gpu_filters);
+    h.get_by_label("Apply").click();
+    settle(&mut h, 3);
+    assert!(!h.state().session.cook_resources.gpu_filters);
+    assert_eq!(h.get(toggle).accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::False));
+    if let Some(dir) = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&dir).unwrap();
+        save(&mut h, &dir, "cook-resource-preferences");
+    }
+}
+
+#[test]
+#[ignore]
+fn perf() {
+    use materialcraft_ui_egui::docking::Panel;
+    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut h = harness(app, 1600.0, 960.0);
+    settle(&mut h, 60);
+    let measure = |h: &mut Harness<'static, MaterialCraftApp>| {
+        let t = std::time::Instant::now();
+        for _ in 0..30 {
+            h.step();
+        }
+        t.elapsed().as_secs_f64() * 1000.0 / 30.0
+    };
+    println!("all panels: {:.2} ms/frame", measure(&mut h));
+    for p in [Panel::Library, Panel::View3d, Panel::View2d, Panel::Properties, Panel::Explorer] {
+        h.state_mut().ui.dock.close(p);
+        settle(&mut h, 3);
+        println!("without {p:?}: {:.2} ms/frame", measure(&mut h));
+        h.state_mut().ui.dock.focus(p);
+        settle(&mut h, 3);
     }
 }

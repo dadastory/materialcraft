@@ -2,9 +2,9 @@
 //! the prompts that report them, as craft-update's dialogs on the app's
 //! [`DialogHost`](craft_ui::dialog::DialogHost). A Nightly has no updater: the Launcher installs it.
 
-use craft_ui::dialog::DialogResult;
 use craft_update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
-use craft_update::updater::{Action, Status, Updater};
+use craft_update::updater::{Action, CheckSource, Status, Updater};
+use std::sync::Arc;
 
 use crate::MaterialCraftApp;
 
@@ -16,13 +16,14 @@ pub(crate) struct Runtime {
     check_requested: bool,
     /// The context of the last frame, to wake the UI when a check is queued between frames
     repaint: Option<egui::Context>,
+    held_check: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Default for Runtime {
     fn default() -> Self {
         let updater = crate::os_window::stable_services_for(crate::os_window::identity())
             .then(|| Updater::new(&crate::UPDATE_APP, materialcraft_engine::VERSION).with_translator(translate));
-        Self { updater, startup_check: false, check_requested: false, repaint: None }
+        Self { updater, startup_check: false, check_requested: false, repaint: None, held_check: None }
     }
 }
 
@@ -55,18 +56,6 @@ pub(crate) fn check(app: &mut MaterialCraftApp) {
     }
 }
 
-/// The update prompt and the modal result dialog own the keyboard while they are open: shortcuts
-/// must not edit the graph behind them
-pub(crate) fn blocks_input(app: &MaterialCraftApp) -> bool {
-    let Some(updater) = &app.updates_rt.updater else { return false };
-    holds_keyboard(updater.status(), updater.prompt_open())
-}
-
-/// The notice that an update installed leaves the app usable behind it
-fn holds_keyboard(status: &Status, prompt_open: bool) -> bool {
-    prompt_open || (result_window_shows(status, false) && !matches!(status, Status::Updated(_)))
-}
-
 pub(crate) fn tick(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let rt = &mut app.updates_rt;
     rt.repaint = Some(ctx.clone());
@@ -86,47 +75,127 @@ fn result_window_shows(status: &Status, prompt_open: bool) -> bool {
     !prompt_open && !matches!(status, Status::Idle)
 }
 
-/// One pass of the update flow, before the dialog host runs: answers the result dialog closed in
-/// the last pass, drives the startup prompt, and keeps the result dialog open and current while the
-/// updater has something to report
-pub(crate) fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let Some(updater) = app.updates_rt.updater.as_mut() else { return };
-    // An installation, and the close for a ready update, wait until nothing is unsaved
+/// The software-update prompt, dispatched by `windows::show`.
+pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let host = craft_ui::shell::WindowDialogs::of(&ctx, &craft_ui::runtime::env::WindowKey::main());
     let clean = !crate::unsaved::needs_confirmation(&app.session);
-    // Answered before the dialog is kept open below, so a dismissed outcome does not open again at once
-    match app.framework_dialogs.take::<UpdateCheckDialog>() {
-        Some(DialogResult::Ok(CheckChoice::CheckNow | CheckChoice::CheckAgain)) => app.updates_rt.check_requested = true,
-        // The next `run` asks the window to close once nothing is unsaved
-        Some(DialogResult::Ok(CheckChoice::RestartToUpdate)) => updater.restart_to_update(),
-        Some(DialogResult::Ok(CheckChoice::Update)) => {
-            updater.request_install(clean);
+    let action = app.updates_rt.updater.as_mut().map(|updater| host.with(|host| updater.run_with_save(host, clean, false)));
+    match action {
+        Some(Action::OpenUrl(url)) => {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
         }
-        Some(DialogResult::Ok(CheckChoice::Download)) => ctx.open_url(egui::OpenUrl::new_tab(crate::UPDATE_APP.releases_url())),
-        // Closing the dialog dismisses the outcome it showed
-        Some(_) => updater.dismiss_status(),
-        None => {}
-    }
-    match updater.run(&mut app.framework_dialogs, clean) {
-        Action::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
-        Action::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Some(Action::Close) => {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         _ => {}
     }
-    // A found update opens the startup prompt and leaves the status idle, which ends the result dialog
-    let shows = result_window_shows(updater.status(), updater.prompt_open());
-    let (status, installing, message) = (updater.status().clone(), updater.is_installing(), updater.status_message());
-    let dialogs = &mut app.framework_dialogs;
-    if shows && !dialogs.is_open::<UpdateCheckDialog>() {
-        dialogs.open(UpdateCheckDialog::new(materialcraft_engine::VERSION));
-    } else if !shows && dialogs.is_open::<UpdateCheckDialog>() {
-        dialogs.cancel::<UpdateCheckDialog>(ctx);
-        // Hidden for the prompt, not dismissed: the outcome shows again after it
-        let _ = dialogs.take::<UpdateCheckDialog>();
+    let mut check_again = false;
+    let Some(updater) = app.updates_rt.updater.as_mut() else { return };
+    let pending_prompt = updater.prompt_open();
+    host.with(|host| {
+        if result_window_shows(updater.status(), pending_prompt) {
+            let mut opened = false;
+            if host.get::<UpdateCheckDialog>().is_none() {
+                host.open(UpdateCheckDialog::new(materialcraft_engine::VERSION));
+                opened = true;
+            }
+            if let Some(dialog) = host.get_mut::<UpdateCheckDialog>() {
+                dialog.set_status(updater.status().clone());
+                dialog.set_available(updater.available().cloned());
+                dialog.set_installing(updater.is_installing());
+                dialog.set_message(updater.status_message());
+            }
+            if !opened
+                && let Some(result) = host.take::<UpdateCheckDialog>()
+                && let Some(choice) = result.ok()
+            {
+                match choice {
+                    CheckChoice::Close => updater.dismiss_status(),
+                    CheckChoice::CheckAgain | CheckChoice::CheckNow => check_again = true,
+                    CheckChoice::RestartToUpdate => updater.restart_to_update(),
+                    CheckChoice::Update => {
+                        updater.request_install(clean);
+                    }
+                    CheckChoice::Download => {
+                        if let Some(release) = updater.available() {
+                            ctx.open_url(egui::OpenUrl::new_tab(release.html_url.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else if host.get::<UpdateCheckDialog>().is_some() {
+            host.close_by_id(craft_ui::dialog::dialog_id("updateDialog.check"));
+        }
+    });
+    if check_again {
+        app.updates_rt.check_requested = true;
     }
-    if let Some(dialog) = dialogs.get_mut::<UpdateCheckDialog>() {
-        dialog.set_status(status);
-        dialog.set_installing(installing);
-        dialog.set_message(message);
+}
+
+/// Installs a fresh updater with a scripted check source and requests a check (`ui.set {updateStatus}`); `available`
+/// offers a release, and the browser build answers an error.
+pub(crate) fn scripted_status(app: &mut MaterialCraftApp, status: &str, version: Option<&str>, message: Option<&str>) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (app, status, version, message);
+        return Err("scripted update status is unavailable in the browser".into());
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::mpsc::channel;
+        app.updates_rt.held_check = None;
+        let version = version.unwrap_or("99.0.0");
+        let release = craft_update::Release {
+            tag: format!("v{version}"),
+            version: craft_update::parse_version(version),
+            name: format!("MaterialCraft {version}"),
+            html_url: format!("https://github.com/storytold/materialcraft/releases/tag/v{version}"),
+            ..Default::default()
+        };
+        let source: CheckSource = match status {
+            "idle" => Arc::new(|| Ok(None)),
+            "available" => {
+                let r = release.clone();
+                Arc::new(move || Ok(Some(r.clone())))
+            }
+            "upToDate" => Arc::new(|| Ok(None)),
+            "failed" => {
+                let why = message.unwrap_or("The release list could not be read").to_owned();
+                Arc::new(move || Err(why.clone().into()))
+            }
+            "checking" => {
+                let (tx, rx) = channel();
+                app.updates_rt.held_check = Some(tx);
+                // The source is shared across threads; the lock makes the receiver one.
+                let rx = std::sync::Mutex::new(rx);
+                Arc::new(move || {
+                    let _ = rx.lock().map(|rx| rx.recv());
+                    Ok(None)
+                })
+            }
+            other => return Err(format!("unknown update status `{other}` (idle, checking, upToDate, available, failed)")),
+        };
+        let mut updater = Updater::new(&crate::UPDATE_APP, materialcraft_engine::VERSION)
+            .with_translator(translate)
+            .with_pins_path(std::env::temp_dir().join("materialcraft-control-no-pins").join("pins.json"))
+            .with_source(source);
+        if status == "available" {
+            updater.offer(release);
+        }
+        app.updates_rt.updater = Some(updater);
+        app.updates_rt.check_requested = true;
+        if let Some(ctx) = &app.updates_rt.repaint {
+            ctx.request_repaint();
+        }
+        Ok(())
+    }
+}
+
+/// Whether the update prompt shows; it is the updates source of `Modality::capture`.
+pub(crate) fn prompt_open(app: &MaterialCraftApp) -> bool {
+    app.updates_rt.updater.as_ref().is_some_and(Updater::prompt_open)
 }
 
 /// Opens the update prompt for a test in another module

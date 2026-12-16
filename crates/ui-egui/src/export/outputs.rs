@@ -1,16 +1,26 @@
-//! The outputs tree: a checkbox per graph and per output, and each output's exported color space
+//! The outputs tree: a check per graph and per output, and each output's exported color space
 
-use egui::{RichText, Ui};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+use craft_behavior::{ColumnKey, ColumnWidth, keyed};
+use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, ShowCollection as _, ToggleColumn};
+use craft_ui::list::{ListRow, RowInk, ToggleCell, ToggleState};
+use craft_ui::pickers::Select;
+use craft_ui::table::Table;
+use egui::Ui;
 use materialcraft_engine::ColorSpace;
 use materialcraft_engine::core::Graph;
 use serde_json::{Value, json};
 
 use super::{ExportSettings, output_key};
 use crate::i18n::tr;
-use crate::theme::Tokens;
 
-/// Width of the outputs column, so the color space header sits over its dropdowns
-const OUTPUT_COLUMN_WIDTH: f32 = 220.0;
+/// The rows the list shows before it scrolls
+const VISIBLE_ROWS: u16 = 8;
+const INCLUDE: ColumnKey = ColumnKey::new("include");
+const OUTPUT: ColumnKey = ColumnKey::new("output");
+const COLOR: ColumnKey = ColumnKey::new("color");
 
 /// One output node as the window lists it
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,75 +83,115 @@ impl ExportSettings {
     }
 }
 
-/// Draw `graphs` with their outputs: the graph's checkbox checks all its outputs
-pub fn tree(ui: &mut Ui, settings: &mut ExportSettings, graphs: &[&Graph]) {
-    let tokens = Tokens::get(ui.ctx());
-    if graphs.is_empty() {
-        ui.label(RichText::new(tr("No graph with outputs")).color(tokens.text_dim));
-        return;
-    }
-
-    egui::ScrollArea::vertical().id_salt("export-outputs").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
-        for graph in graphs {
-            let graph_path = graph.sbs_path();
-            let outputs: Vec<_> = listed(graph).collect();
-            let included = outputs.iter().filter(|output| settings.includes(&graph_path, &output.identifier)).count();
-            let id = ui.make_persistent_id(("export-graph", &graph_path));
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-                .show_header(ui, |ui| {
-                    let mut all = !outputs.is_empty() && included == outputs.len();
-                    let checkbox = ui.add(egui::Checkbox::new(&mut all, &graph.name).indeterminate(included > 0 && included < outputs.len()));
-                    crate::widgets::name(&checkbox, egui::Role::CheckBox, &graph.name);
-                    if checkbox.changed() {
-                        settings.include_all(graph, all);
-                    }
-                    let indent = ui.spacing().indent;
-                    ui.add_space((OUTPUT_COLUMN_WIDTH + indent + 16.0 - ui.min_rect().width()).max(8.0));
-                    ui.label(RichText::new(tr("Exported color space")).color(tokens.text_dim));
-                })
-                .body(|ui| outputs_grid(ui, settings, &graph_path, &outputs));
-        }
-    });
+/// A row of the outputs table: a graph, one of its outputs, or the note of a graph that has none (indices into the
+/// listed graphs and that graph's listed outputs)
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum RowKey {
+    Graph(usize),
+    Output(usize, usize),
+    NoOutputs(usize),
 }
 
-fn outputs_grid(ui: &mut Ui, settings: &mut ExportSettings, graph_path: &str, outputs: &[ListedOutput]) {
-    if outputs.is_empty() {
-        ui.label(RichText::new(tr("This graph has no outputs")).color(Tokens::get(ui.ctx()).text_dim));
-        return;
+/// Draw `graphs` with their outputs as a tree: a graph's check toggles all its outputs, and `closed` holds the paths of
+/// the graphs whose outputs are hidden
+pub fn table(ui: &mut Ui, settings: &mut ExportSettings, closed: &mut BTreeSet<String>, graphs: &[&Graph]) {
+    let outputs: Vec<Vec<ListedOutput>> = graphs.iter().map(|graph| listed(graph).collect()).collect();
+    let paths: Vec<String> = graphs.iter().map(|graph| graph.sbs_path()).collect();
+    let mut keys = Vec::new();
+    for (at, listed) in outputs.iter().enumerate() {
+        keys.push(RowKey::Graph(at));
+        if closed.contains(&paths[at]) {
+            continue;
+        }
+        if listed.is_empty() {
+            keys.push(RowKey::NoOutputs(at));
+        } else {
+            keys.extend((0..listed.len()).map(|output| RowKey::Output(at, output)));
+        }
     }
 
-    egui::Grid::new(("export-outputs-grid", graph_path)).num_columns(2).min_col_width(OUTPUT_COLUMN_WIDTH).spacing([8.0, 4.0]).show(ui, |ui| {
-        for output in outputs {
-            let key = output_key(graph_path, &output.identifier);
-            let mut included = !settings.skipped_outputs.contains(&key);
-            let checkbox = ui.checkbox(&mut included, &output.identifier);
-            crate::widgets::name(&checkbox, egui::Role::CheckBox, &output.identifier);
-            if checkbox.changed() {
-                if included {
-                    settings.skipped_outputs.remove(&key);
-                } else {
-                    settings.skipped_outputs.insert(key.clone());
-                }
+    let spaces: Vec<Entry<Option<ColorSpace>>> =
+        std::iter::once(Entry::new(None, tr("Automatic"))).chain(ColorSpace::ALL.into_iter().map(|space| Entry::new(Some(space), space.label()))).collect();
+    let columns = vec![
+        ColumnSpec::toggle(INCLUDE, "", ToggleColumn::sweepable()),
+        ColumnSpec::new(OUTPUT, tr("Outputs"), ColumnWidth::fill(1.0)),
+        ColumnSpec::new(COLOR, tr("Exported color space"), ColumnWidth::fill(1.0)),
+    ];
+    let picked: RefCell<Vec<(String, Option<ColorSpace>)>> = RefCell::new(Vec::new());
+    let source = keyed(&keys[..], |key: &RowKey| key.clone());
+    let shown = &*settings;
+    let hidden = &*closed;
+    let out = Table::<RowKey>::new(tr("Outputs"), columns).tree(true).max_rows(VISIBLE_ROWS).empty(tr("No graph with outputs")).show_items(
+        ui,
+        &source,
+        &mut |key, icx| match key {
+            RowKey::Graph(at) => {
+                let included = outputs[*at].iter().filter(|output| shown.includes(&paths[*at], &output.identifier)).count();
+                let state = match included {
+                    0 => ToggleState::Off,
+                    all if all == outputs[*at].len() => ToggleState::On,
+                    _ => ToggleState::Mixed,
+                };
+                ListRow::new(graphs[*at].name.clone())
+                    .cells(icx.cells())
+                    .state(icx.row.clone())
+                    .group(!hidden.contains(&paths[*at]))
+                    .toggle(ToggleCell::check(INCLUDE, state, "{row}"))
             }
+            RowKey::Output(at, output) => {
+                let output = &outputs[*at][*output];
+                let key = output_key(&paths[*at], &output.identifier);
+                let space = shown.color_spaces.get(&key).copied();
+                let name = format!("{} {}", output.identifier, tr("color space"));
+                let picked = &picked;
+                ListRow::new(output.identifier.clone())
+                    .cells(icx.cells())
+                    .state(icx.row.clone())
+                    .depth(1)
+                    .toggle(ToggleCell::check(INCLUDE, ToggleState::of(shown.includes(&paths[*at], &output.identifier)), "{row}"))
+                    .cell_field(COLOR, Select::new(name, Bind::given(space), &spaces), move |out| {
+                        if let Some(space) = out.events.value() {
+                            picked.borrow_mut().push((key.clone(), *space));
+                        }
+                    })
+            }
+            RowKey::NoOutputs(_) => ListRow::new(tr("This graph has no outputs")).cells(icx.cells()).state(icx.row.clone()).depth(1).ink(RowInk::Dimmed),
+        },
+    );
 
-            let original_space = settings.color_spaces.get(&key).copied();
-            let mut space = original_space;
-            let label = space.map_or_else(|| tr("Automatic"), ColorSpace::label);
-            let combo = egui::ComboBox::from_id_salt(("export-color-space", &key)).width(110.0).selected_text(label).show_ui(ui, |ui| {
-                ui.selectable_value(&mut space, None, tr("Automatic"));
-                for choice in ColorSpace::ALL {
-                    ui.selectable_value(&mut space, Some(choice), choice.label());
-                }
-            });
-            crate::widgets::name(&combo.response, egui::Role::ComboBox, &format!("{} {}", output.identifier, tr("color space")));
-            if space != original_space {
-                if let Some(space) = space {
-                    settings.color_spaces.insert(key, space);
-                } else {
-                    settings.color_spaces.remove(&key);
+    for event in out.events {
+        match event {
+            CollectionEvent::Toggle(edit) => {
+                let Some(toggle) = edit.value() else { continue };
+                match &toggle.key {
+                    RowKey::Graph(at) => settings.include_all(graphs[*at], toggle.on),
+                    RowKey::Output(at, output) => {
+                        let key = output_key(&paths[*at], &outputs[*at][*output].identifier);
+                        if toggle.on {
+                            settings.skipped_outputs.remove(&key);
+                        } else {
+                            settings.skipped_outputs.insert(key);
+                        }
+                    }
+                    RowKey::NoOutputs(_) => {}
                 }
             }
-            ui.end_row();
+            CollectionEvent::Open(change) => {
+                if let RowKey::Graph(at) = change.key {
+                    if change.open {
+                        closed.remove(&paths[at]);
+                    } else {
+                        closed.insert(paths[at].clone());
+                    }
+                }
+            }
+            _ => {}
         }
-    });
+    }
+    for (key, space) in picked.into_inner() {
+        match space {
+            Some(space) => settings.color_spaces.insert(key, space),
+            None => settings.color_spaces.remove(&key),
+        };
+    }
 }

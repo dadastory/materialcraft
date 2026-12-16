@@ -86,7 +86,7 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
         let source = source.as_ref().and_then(|(node, _)| graph.and_then(|graph| graph.node(*node).ok()));
         source.map_or([0.0, 0.0], |node| [node.pos[0] + 150.0, node.pos[1]])
     });
-    let position = snap_position(position, boolp(parameters, "snapToGrid").unwrap_or(false));
+    let position = snap_position(position, session.snap_grid(boolp(parameters, "snapToGrid").unwrap_or(false)));
     let label = strp(parameters, "label").unwrap_or("").to_string();
 
     session.edit("Add node", |session| {
@@ -119,7 +119,7 @@ fn move_nodes(s: &mut Session, p: &J) -> Result<J> {
     if by.is_none() && to.is_none() {
         return Err(bad("graph.node.move", "`by` or `to` is required"));
     }
-    let snap = boolp(p, "snapToGrid").unwrap_or(false);
+    let snap = s.snap_grid(boolp(p, "snapToGrid").unwrap_or(false));
 
     s.edit("Move nodes", |s| {
         let g = s.graph_mut()?;
@@ -137,7 +137,7 @@ fn move_nodes(s: &mut Session, p: &J) -> Result<J> {
 fn rename(s: &mut Session, p: &J) -> Result<J> {
     let id = node_param(s, "graph.node.rename", p, "id")?;
     let label = strp(p, "label").unwrap_or("").trim().to_string();
-    s.edit("Rename node", |s| {
+    s.edit_merged(&format!("rename:{}", id.0), "Rename node", |s| {
         s.graph_mut()?.node_mut(id)?.label = label;
         Ok(J::Null)
     })

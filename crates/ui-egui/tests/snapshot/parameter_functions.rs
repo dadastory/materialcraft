@@ -20,16 +20,19 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").expect("set MC_SNAPSHOT_DIR"));
     std::fs::create_dir_all(&directory).unwrap();
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.ui.prefs.preview_size = 32;
+    app.session.graph_mut().unwrap().size = [5; 2];
     let owner = NodeId(app.run("graph.node.add", json!({"def": "directional_blur"})).unwrap()["id"].as_u64().unwrap());
     let mut harness = harness(app, 1600.0, 1100.0);
     settle(&mut harness, 8);
     wait_for_cook(&mut harness);
     let button = |label| By::new().role(egui::accesskit::Role::Button).label(label);
+    let item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
+    let title = materialcraft_ui_egui::properties::title(harness.state());
+    let panel = harness.get(By::new().role(egui::accesskit::Role::Group).label(&title)).rect();
     for parameter in BaseParameter::ALL {
         let label = format!("Parameter actions: {}", parameter.label());
         assert!(
-            harness.get(By::new().role(egui::accesskit::Role::Button).label(&label)).rect().bottom() < 1000.0,
+            panel.contains_rect(harness.get(By::new().role(egui::accesskit::Role::Button).label(&label)).rect()),
             "{} must fit in Properties",
             parameter.label()
         );
@@ -39,11 +42,11 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     harness.get(button("Parameter actions: Output size")).click();
     settle(&mut harness, 8);
     for label in ["Empty function", "Constant value", "Reset to default"] {
-        assert!(harness.query(button(label)).is_some());
+        assert!(harness.query(item(label)).is_some());
     }
-    assert!(harness.query(button("Expose as new graph input")).is_none());
+    assert!(harness.query(item("Expose as new graph input")).is_none());
     save(&mut harness, &directory, "parameter-function-menu");
-    harness.get(button("Empty function")).click();
+    harness.get(item("Empty function")).click();
     settle(&mut harness, 5);
     wait_for_cook(&mut harness);
 
@@ -62,7 +65,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     save(&mut harness, &directory, "inheritance-relative-parent");
     harness.get(button("Output size inheritance: Relative to parent")).click();
     settle(&mut harness, 3);
-    harness.get(button("Absolute")).click();
+    harness.get(item("Absolute")).click();
     settle(&mut harness, 3);
     assert_eq!(harness.state().session.graph().unwrap().node(owner).unwrap().base.size_mode, materialcraft_engine::core::SizeMode::Absolute);
     save(&mut harness, &directory, "inheritance-absolute");
@@ -78,14 +81,14 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     settle(&mut harness, 8);
     harness.get(button("Parameter actions: Output size")).click();
     settle(&mut harness, 8);
-    harness.get(button("Reset to default")).click();
+    harness.get(item("Reset to default")).click();
     settle(&mut harness, 8);
     wait_for_cook(&mut harness);
     harness.get(button("Parameter actions: Output size")).click();
     settle(&mut harness, 8);
     save(&mut harness, &directory, "parameter-after-reset-menu");
-    assert!(harness.query(button("Constant value")).is_some(), "the reset parameter menu must offer a constant");
-    harness.get(button("Constant value")).click();
+    assert!(harness.query(item("Constant value")).is_some(), "the reset parameter menu must offer a constant");
+    harness.get(item("Constant value")).click();
     settle(&mut harness, 4);
     wait_for_cook(&mut harness);
 
@@ -95,7 +98,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     assert!(harness.query(By::new().label_contains("No output node defined")).is_none());
     save(&mut harness, &directory, "parameter-constant-function");
 
-    harness.get(button("Integer2")).click();
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Integer2")).click();
     settle(&mut harness, 3);
     assert!(harness.query(By::new().label("Output node")).is_some());
     assert!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("X")).next().is_some());
@@ -105,7 +108,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     settle(&mut harness, 5);
     harness.get(button("Parameter actions: Angle")).click();
     settle(&mut harness, 3);
-    harness.get(button("Constant value")).click();
+    harness.get(item("Constant value")).click();
     settle(&mut harness, 4);
     wait_for_cook(&mut harness);
     assert!(harness.query(By::new().label("Expected output: Float")).is_some());
@@ -119,18 +122,20 @@ fn exposing_a_specific_parameter_waits_for_confirmation() {
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").expect("set MC_SNAPSHOT_DIR"));
     std::fs::create_dir_all(&directory).unwrap();
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.ui.prefs.preview_size = 32;
+    app.session.graph_mut().unwrap().size = [5; 2];
     let owner = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
     app.run("graph.node.param", json!({"id": owner, "param": "intensity", "value": 10.0}));
     let original = app.session.graph().unwrap().clone();
     let mut harness = harness(app, 1600.0, 1100.0);
     settle(&mut harness, 8);
     let button = |label| By::new().role(egui::accesskit::Role::Button).label(label);
+    let item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
     let input = |label| By::new().role(egui::accesskit::Role::TextInput).label(label);
+    let combo = |label| By::new().role(egui::accesskit::Role::ComboBox).label(label);
 
     harness.get(button("Parameter actions: Intensity")).click();
     settle(&mut harness, 4);
-    harness.get(button("Expose as new graph input")).click();
+    harness.get(item("Expose as new graph input")).click();
     settle(&mut harness, 4);
 
     assert_eq!(*harness.state().session.graph().unwrap(), original, "opening the dialog must not edit the graph");
@@ -149,14 +154,14 @@ fn exposing_a_specific_parameter_waits_for_confirmation() {
 
     harness.get(button("Parameter actions: Intensity")).click();
     settle(&mut harness, 4);
-    harness.get(button("Expose as new graph input")).click();
+    harness.get(item("Expose as new graph input")).click();
     settle(&mut harness, 4);
     harness.get(input("Description")).click();
     settle(&mut harness, 1);
     harness.get(input("Description")).type_text("Controls the blur radius");
-    harness.get(input("Group")).click();
+    harness.get(combo("Group")).click();
     settle(&mut harness, 1);
-    harness.get(input("Group")).type_text("Surface/Blur");
+    harness.get(combo("Group")).type_text("Surface/Blur");
     settle(&mut harness, 2);
     harness.get(button("OK")).click();
     settle(&mut harness, 6);

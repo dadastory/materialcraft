@@ -86,10 +86,10 @@ impl Session {
     fn clear_documents(&mut self) {
         self.documents.clear();
         self.linked_sources.clear();
-        crate::file_cmds::replace_package(self, Package::default(), None);
+        crate::file_cmds::reset_package(self, Package::default(), None);
         self.document_open = false;
         self.cook_epoch = self.cook_epoch.wrapping_add(1);
-        self.cooked = Default::default();
+        self.release_cook_resources();
     }
 
     pub fn package(&self, document: u64) -> Result<&Package> {
@@ -147,6 +147,7 @@ impl Session {
         let mut document = OpenDocument::new(id, package, path, self.default_view3d.clone().unwrap_or_default(), self.view_outputs_on_open);
         document.exchange(self);
         self.document_open = true;
+        self.acquire_cook_executor();
         if had_document {
             self.documents.insert(document.id, document);
         }

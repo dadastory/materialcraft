@@ -35,16 +35,31 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 }
 
 impl Session {
-    /// The library's entries, resolved against this session's loaded packages
-    pub fn library_entries(&self) -> Vec<LibraryEntry> {
-        self.library.entries(&self.pkg.dependencies)
+    /// The library's entries, resolved against this session's loaded packages, shared: the same `Arc` while the
+    /// library and the `sbs://` packages are the same. Project files are left out of the check: entries never list
+    /// them, and they change on every edit of a saved document.
+    pub fn library_entries(&self) -> std::sync::Arc<Vec<LibraryEntry>> {
+        let key = || {
+            let sources = self.pkg.dependencies.iter().filter(|(path, _)| path.starts_with("sbs://"));
+            std::iter::once(("", std::sync::Arc::as_ptr(&self.library) as usize))
+                .chain(sources.map(|(path, package)| (path.as_str(), std::sync::Arc::as_ptr(package) as usize)))
+        };
+        let mut held = self.library_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*held {
+            Some((resolved, entries)) if resolved.iter().map(|(path, address)| (path.as_str(), *address)).eq(key()) => entries.clone(),
+            _ => {
+                let entries = std::sync::Arc::new(self.library.entries(&self.pkg.dependencies));
+                *held = Some((key().map(|(path, address)| (path.to_owned(), address)).collect(), entries.clone()));
+                entries
+            }
+        }
     }
 }
 
 /// List entries that match the requested text, category and destination canvas.
 fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
     let filter = strp(parameters, "filter").unwrap_or("").to_lowercase();
-    let category = strp(parameters, "category").unwrap_or("");
+    let category = crate::node_library::current_category(strp(parameters, "category").unwrap_or(""));
     let canvas = match strp(parameters, "canvas") {
         None => None,
         Some("material") => Some(LibraryCanvas::Material),
@@ -52,21 +67,23 @@ fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
         Some("pattern") => Some(LibraryCanvas::Pattern),
         Some(other) => return Err(bad("library.tree", format!("unknown canvas `{other}`: material, function or pattern"))),
     };
-    let entries: Vec<_> = session
-        .library_entries()
-        .into_iter()
-        .filter(|entry| category.is_empty() || entry.category == category || entry.category.starts_with(&format!("{category}/")))
+
+    let catalog = session.library_entries();
+    let entries: Vec<_> = catalog
+        .iter()
+        .filter(|entry| category.is_empty() || entry.category == category || entry.category.strip_prefix(category).is_some_and(|rest| rest.starts_with('/')))
         .filter(|entry| canvas.is_none_or(|canvas| entry.canvas == LibraryCanvas::Any || entry.canvas == canvas))
         .filter(|entry| filter.is_empty() || entry.label.to_lowercase().contains(&filter) || entry.id.to_lowercase().contains(&filter))
         .collect();
     let categories: Vec<_> = CATEGORIES.iter().map(|(name, subcategories)| json!({"name": name, "subcategories": subcategories})).collect();
+
     Ok(json!({"categories": categories, "layouts": session.library.layouts, "entries": entries}))
 }
 
 /// Validate an entry and dispatch its insertion through the destination graph command.
 fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     let id = strp(parameters, "entry").ok_or_else(|| bad(ADD, "`entry` is required (an id from library.tree)"))?;
-    let entry = session.library_entries().into_iter().find(|entry| entry.id == id).ok_or_else(|| bad(ADD, format!("no library entry `{id}`")))?;
+    let entry = session.library_entries().iter().find(|entry| entry.id == id).cloned().ok_or_else(|| bad(ADD, format!("no library entry `{id}`")))?;
     if let Some(missing) = &entry.missing {
         return Err(bad(ADD, format!("{}: {missing}", entry.label)));
     }
@@ -152,6 +169,7 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
 
 /// Replace library-owned snapshots while retaining explicit user dependencies.
 fn replace_library(session: &mut Session, library: std::sync::Arc<NodeLibrary>) {
+    library.reuse_preview_revisions(&session.library);
     let mut changed = BTreeSet::new();
     session.library_sources.retain(|path, owned| session.linked_sources.get(path).is_some_and(|source| std::sync::Arc::ptr_eq(source, owned)));
     for path in session.library_sources.keys() {
@@ -167,7 +185,7 @@ fn replace_library(session: &mut Session, library: std::sync::Arc<NodeLibrary>) 
             continue;
         }
 
-        if session.linked_sources.get(path).is_none_or(|current| current.as_ref() != package.as_ref()) {
+        if session.linked_sources.get(path).is_none_or(|current| !std::sync::Arc::ptr_eq(current, package) && current.as_ref() != package.as_ref()) {
             session.linked_sources.insert(path.clone(), package.clone());
             changed.insert(path.clone());
         }
@@ -179,7 +197,12 @@ fn replace_library(session: &mut Session, library: std::sync::Arc<NodeLibrary>) 
         session.warn(warning.clone());
     }
     session.library = library;
-    session.refresh_links_from(changed);
+    if !changed.is_empty() {
+        session.refresh_links_from(changed);
+    }
+
+    // The placements can change while every source stays the same
+    session.library_installed();
 }
 
 /// Reload the installed library and report the catalog visible to this session.

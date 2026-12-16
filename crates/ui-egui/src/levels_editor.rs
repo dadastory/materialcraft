@@ -1,18 +1,30 @@
-use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use craft_behavior::value::{EditEvent, EditEvents, Mixed};
+use craft_imaging::ui::adjust::{Levels, LevelsEditor, LevelsPart};
+use craft_imaging::ui::histogram::{ChannelColor, HistogramData};
+use craft_ui::contract::{Bind, Show as _};
+use craft_ui::display::{Shade, Text};
+use egui::Ui;
 use materialcraft_engine::core::{Node, NodeId, Value};
+use materialcraft_engine::eval::NodeOutput;
 use materialcraft_engine::image::{Image, Kind};
-use materialcraft_engine::nodes::atomic::levels_fn;
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::MaterialCraftApp;
+use crate::edit_commit;
 use crate::i18n::tr;
-use crate::theme::Tokens;
 
 /// Histogram bins (one per 8-bit level)
 pub const BINS: usize = 256;
 
-/// Smallest gap kept between the input low and high handles
-const MIN_SPAN: f32 = 0.004;
+/// The parameters of the five handles, in the order of [`values`] and [`PARTS`].
+const IDS: [&str; 5] = ["in_low", "in_mid", "in_high", "out_low", "out_high"];
+
+/// The editor's parts, in the order of [`IDS`].
+const PARTS: [LevelsPart; 5] = [LevelsPart::InBlack, LevelsPart::Gamma, LevelsPart::InWhite, LevelsPart::OutBlack, LevelsPart::OutWhite];
+
+/// The range the stored mid value is kept in, as a drag kept it.
+const MID_RANGE: (f32, f32) = (0.01, 0.99);
 
 /// Histograms of an image's values in 0..1, clamped: one for a gray image, else R, G and B
 pub fn histogram(image: &Image) -> Vec<[u32; BINS]> {
@@ -31,167 +43,143 @@ pub fn histogram(image: &Image) -> Vec<[u32; BINS]> {
     histograms
 }
 
-/// The bar height scale: the tallest bin away from pure black and white (masks pile up there and would flatten everything else), at least one
-fn scale(h: &[[u32; BINS]]) -> f32 {
-    let inner = h.iter().flat_map(|b| b.get(1..BINS - 1).unwrap_or(&[]).iter().copied()).max().unwrap_or(0);
-    let all = h.iter().flat_map(|b| b.iter().copied()).max().unwrap_or(0);
-    (if inner > 0 { inner } else { all }).max(1) as f32
-}
-
 /// The five levels values of `n`: in low, in mid (relative), in high, out low, out high
 pub fn values(n: &Node) -> [f32; 5] {
     let get = |id: &str, default: f32| n.params.get(id).and_then(Value::as_f32).filter(|value| value.is_finite()).unwrap_or(default);
     [get("in_low", 0.0), get("in_mid", 0.5), get("in_high", 1.0), get("out_low", 0.0), get("out_high", 1.0)]
 }
 
-/// Where the mid handle sits on the 0..1 axis
-pub fn mid_position(v: &[f32; 5]) -> f32 {
-    v[0] + v[1].clamp(0.0, 1.0) * (v[2] - v[0])
+/// The editor's gamma for a stored mid value: the reciprocal of the exponent the Levels node raises to
+/// (`levels_fn`), so the editor's `transfer_at` draws the curve the node cooks.
+fn gamma_of(mid: f32) -> f64 {
+    let mid = f64::from(mid.clamp(MID_RANGE.0, MID_RANGE.1));
+    if mid <= 0.5 { 9.0 - 16.0 * mid } else { 1.0 / (16.0 * mid - 7.0) }
 }
 
-/// The new value of handle `k` (0 in low, 1 in mid, 2 in high, 3 out low, 4 out high) dragged to `x` on the 0..1 axis: input low and high cannot cross, mid is stored relative to the range
-pub fn drag_value(v: &[f32; 5], k: usize, x: f32) -> f32 {
-    let x = if x.is_finite() { x.clamp(0.0, 1.0) } else { 0.0 };
-    let (lo, hi) = (v[0].min(v[2]), v[0].max(v[2]));
-    match k {
-        0 => x.min(hi - MIN_SPAN).max(0.0),
-        2 => x.max(lo + MIN_SPAN).min(1.0),
-        1 => {
-            let span = v[2] - v[0];
-            if span.abs() < 1e-6 { 0.5 } else { ((x - v[0]) / span).clamp(0.01, 0.99) }
+/// The stored mid value of an editor gamma: the inverse of [`gamma_of`], kept in the range a drag kept it in.
+fn mid_of(gamma: f64) -> f32 {
+    let mid = if gamma >= 1.0 { (9.0 - gamma) / 16.0 } else { (1.0 / gamma + 7.0) / 16.0 };
+    (mid as f32).clamp(MID_RANGE.0, MID_RANGE.1)
+}
+
+/// The histogram of what feeds the node's input, computed once per cooked result.
+fn input_histogram(app: &mut MaterialCraftApp, ui: &Ui, node: NodeId) -> Option<Arc<HistogramData>> {
+    let graph = app.session.graph().ok()?;
+    let connection = graph.input_of(node, "input")?;
+    let port = app.session.output_ports(connection.from).iter().position(|port| *port == connection.from_port)?;
+    let result = app.session.cooked.nodes.get(&connection.from)?;
+    let output = result.outputs.get(port)?;
+    let key = (result.key, port);
+    if let Some(data) = app.levels_histograms.get(&key) {
+        return Some(data.clone());
+    }
+    let host_bins;
+    let bins = if let NodeOutput::Device(image) = output {
+        let (ctx, viewport) = (ui.ctx().clone(), ui.ctx().viewport_id());
+        image.request_histogram(move || ctx.request_repaint_of(viewport));
+        if image.histogram_unavailable() {
+            let ctx = ui.ctx().clone();
+            image.request_host(move || ctx.request_repaint_of(viewport));
+            host_bins = histogram(image.ready_host()?);
+            &host_bins
+        } else {
+            image.ready_histogram()?
         }
-        _ => x,
+    } else {
+        host_bins = histogram(output.ready_image()?);
+        &host_bins
+    };
+    let data = Arc::new(match bins {
+        [gray] => HistogramData::tone(&gray[..], ChannelColor::Neutral),
+        [red, green, blue, ..] => HistogramData::rgb([&red[..], &green[..], &blue[..]]),
+        // `histogram` gives one channel or three; anything else has nothing to plot.
+        _ => return None,
+    });
+    // Keep only the histograms whose cooked result still exists, so the map is bounded by the live cooks.
+    app.levels_histograms.retain(|(cooked, _), _| app.session.cooked.nodes.values().any(|live| live.key == *cooked));
+    app.levels_histograms.insert(key, data.clone());
+    Some(data)
+}
+
+/// The value of `part` in `levels`, as the node stores it.
+fn part_value(levels: &Levels, part: LevelsPart) -> f32 {
+    match part {
+        LevelsPart::InBlack => levels.in_black as f32,
+        LevelsPart::Gamma => mid_of(levels.gamma),
+        LevelsPart::InWhite => levels.in_white as f32,
+        LevelsPart::OutBlack => levels.out_black as f32,
+        _ => levels.out_white as f32,
     }
 }
 
-/// The histogram of what feeds the node's input, computed once per cooked result
-fn input_histogram(app: &MaterialCraftApp, ui: &Ui, node: NodeId) -> Option<std::sync::Arc<Vec<[u32; BINS]>>> {
-    let g = app.session.graph().ok()?;
-    let c = g.input_of(node, "input")?;
-    let port = app.session.output_ports(c.from).iter().position(|p| *p == c.from_port)?;
-    let r = app.session.cooked.nodes.get(&c.from)?;
-    let img = r.outputs.get(port)?.as_image()?;
-    let id = egui::Id::unique(("levels-histogram", r.key, port));
-    if let Some(h) = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<Vec<[u32; BINS]>>>(id)) {
-        return Some(h);
-    }
-    let h = std::sync::Arc::new(histogram(img));
-    ui.ctx().data_mut(|d| d.insert_temp(id, h.clone()));
-    Some(h)
-}
-
-/// A handle: a small triangle pointing up at `x`, filled with `fill`
-fn handle(p: &egui::Painter, x: f32, top: f32, fill: Color32, active: bool, tk: &Tokens) {
-    let s = 6.0;
-    let pts = vec![pos2(x, top), pos2(x - s, top + s * 1.6), pos2(x + s, top + s * 1.6)];
-    p.add(Shape::convex_polygon(pts, fill, Stroke::new(if active { 1.5 } else { 1.0 }, if active { tk.accent } else { Color32::from_gray(0x10) })));
+/// Whether the gesture the events describe moves `part` away from `current`: an update that differs, or a commit or
+/// set whose end differs from its start. A part the gesture did not touch sends nothing, so one drag does not rerun
+/// the command for the other four.
+fn moves(events: &EditEvents<Levels>, part: LevelsPart, current: f32) -> bool {
+    let differs = |a: f32, b: f32| (a - b).abs() > 1e-6;
+    events.iter().any(|event| match event {
+        EditEvent::Update { value, .. } => differs(part_value(value, part), current),
+        EditEvent::Commit { before, after, .. } | EditEvent::Set { before, after, .. } => match before {
+            Mixed::Same(before) => differs(part_value(before, part), part_value(after, part)),
+            Mixed::Mixed => differs(part_value(after, part), current),
+        },
+        EditEvent::Cancel { before: Some(Mixed::Same(before)), .. } => differs(part_value(before, part), current),
+        _ => false,
+    })
 }
 
 /// The editor for Levels node `n`
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
-    let tk = Tokens::get(ui.ctx());
-    let v = values(n);
+    let current = values(n);
+    let levels = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));
+    let data = input_histogram(app, ui, n.id);
+    let mut editor = LevelsEditor::new(tr("Levels"), Bind::given(levels))
+        .range(0.0..=1.0)
+        .step(0.001)
+        // Four steps of 0.001 keep the input ends 0.004 apart.
+        .min_gap(4.0)
+        .gamma_range(gamma_of(MID_RANGE.1)..=gamma_of(MID_RANGE.0))
+        .fields(false)
+        .transfer();
     // Handles of parameters driven by an input or a function are left alone
-    let locked = |id: &str| n.bindings.contains_key(id) || n.functions.contains_key(id);
-    let ids = ["in_low", "in_mid", "in_high", "out_low", "out_high"];
-    let w = ui.available_width().max(120.0);
-    let pad = 7.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 96.0 + 16.0 + 12.0 + 16.0), Sense::hover());
-    let axis = |x: f32| rect.left() + pad + x * (rect.width() - 2.0 * pad);
-    let unaxis = |sx: f32| (sx - rect.left() - pad) / (rect.width() - 2.0 * pad).max(1.0);
-    let plot = Rect::from_min_max(pos2(axis(0.0), rect.top()), pos2(axis(1.0), rect.top() + 96.0));
-    let p = ui.painter_at(rect.expand(2.0));
-    p.rect_filled(plot, 2.0, Color32::from_gray(0x16));
-
-    // The input histogram
-    match input_histogram(app, ui, n.id) {
-        Some(h) => {
-            let k = scale(&h);
-            let colors: &[Color32] = if h.len() == 1 {
-                &[Color32::from_gray(0xb8)]
-            } else {
-                &[
-                    Color32::from_rgba_unmultiplied(0xe0, 0x50, 0x50, 110),
-                    Color32::from_rgba_unmultiplied(0x50, 0xd0, 0x60, 110),
-                    Color32::from_rgba_unmultiplied(0x50, 0x80, 0xf0, 110),
-                ]
-            };
-
-            let bw = plot.width() / BINS as f32;
-            for (bins, col) in h.iter().zip(colors) {
-                for (i, &c) in bins.iter().enumerate() {
-                    if c == 0 {
-                        continue;
-                    }
-                    let hgt = (c as f32 / k).min(1.0) * (plot.height() - 2.0);
-                    let x0 = plot.left() + i as f32 * bw;
-                    p.rect_filled(Rect::from_min_max(pos2(x0, plot.bottom() - hgt), pos2(x0 + bw.max(1.0), plot.bottom())), 0.0, *col);
-                }
-            }
-        }
-        None => {
-            p.text(plot.center(), egui::Align2::CENTER_CENTER, tr("Connect an input to see its histogram"), egui::FontId::proportional(10.5), tk.text_dim);
+    for (part, id) in PARTS.into_iter().zip(IDS) {
+        if n.bindings.contains_key(id) || n.functions.contains_key(id) {
+            editor = editor.locked(part);
         }
     }
-    // Shade what the input range clips, and draw the transfer curve
-    let (lo, hi) = (v[0].min(v[2]), v[0].max(v[2]));
-    let shade = Color32::from_black_alpha(120);
-    p.rect_filled(Rect::from_min_max(plot.min, pos2(axis(lo), plot.bottom())), 0.0, shade);
-    p.rect_filled(Rect::from_min_max(pos2(axis(hi), plot.top()), plot.max), 0.0, shade);
-    let curve: Vec<Pos2> = (0..=96)
-        .map(|i| {
-            let x = i as f32 / 96.0;
-            let y = levels_fn(x, v[0], v[1], v[2], v[3], v[4]);
-            let y = if y.is_finite() { y.clamp(0.0, 1.0) } else { 0.0 };
-            pos2(axis(x), plot.bottom() - y * plot.height())
-        })
-        .collect();
-    p.add(Shape::line(curve, Stroke::new(1.5, tk.accent)));
-    p.rect_stroke(plot, 2.0, Stroke::new(1.0, Color32::from_gray(0x40)), StrokeKind::Inside);
-
-    // Input handles under the histogram, output handles under the gradient bar
-    let in_row = plot.bottom() + 2.0;
-    let bar = Rect::from_min_max(pos2(plot.left(), in_row + 16.0), pos2(plot.right(), in_row + 26.0));
-    let mesh = {
-        let mut m = egui::Mesh::default();
-        m.colored_vertex(bar.left_top(), Color32::BLACK);
-        m.colored_vertex(bar.right_top(), Color32::WHITE);
-        m.colored_vertex(bar.right_bottom(), Color32::WHITE);
-        m.colored_vertex(bar.left_bottom(), Color32::BLACK);
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(0, 2, 3);
-        m
-    };
-
-    p.add(Shape::mesh(mesh));
-    let out_row = bar.bottom() + 2.0;
-    let xs = [v[0], mid_position(&v), v[2], v[3], v[4]];
-    let rows = [in_row, in_row, in_row, out_row, out_row];
-    let fills = [Color32::from_gray(0x08), Color32::from_gray(0x80), Color32::WHITE, Color32::from_gray(0x08), Color32::WHITE];
-    let names = ["Level in low", "Level in mid", "Level in high", "Level out low", "Level out high"];
-    // Mid last, so it wins where it overlaps low or high
-    for k in [0usize, 2, 3, 4, 1] {
-        let x = axis(xs[k].clamp(0.0, 1.0));
-        let hit = Rect::from_min_size(pos2(x - 7.0, rows[k] - 1.0), vec2(14.0, 13.0));
-        let resp = ui.interact(hit, ui.scope_id().with(("levels-handle", n.id.0, k)), if locked(ids[k]) { Sense::hover() } else { Sense::drag() });
-        crate::widgets::name(&resp, egui::Role::Slider, names[k]);
-        let active = resp.dragged() || resp.hovered();
-        handle(&p, x, rows[k], fills[k], active, &tk);
-        if resp.dragged()
-            && let Some(ptr) = resp.interact_pointer_pos()
-        {
-            let nv = drag_value(&v, k, unaxis(ptr.x));
-            if (nv - v[k]).abs() > 1e-5 {
-                app.run("graph.node.param", json!({"id": n.id.0, "param": ids[k], "value": nv}));
-            }
-        }
-        resp.on_hover_text(format!("{}: {:.3}", tr(names[k]), v[k]));
+    if let Some(data) = &data {
+        editor = editor.histogram(data);
     }
+    let events = editor.show(ui).edit.events;
+    if data.is_none() && app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_none() {
+        let _ = Text::new(tr("Connect an input to see its histogram")).shade(Shade::Muted).show(ui);
+    }
+    // A gesture's start closes the previous undo step whichever part it moves.
+    if events.iter().any(|event| matches!(event, EditEvent::Begin { .. })) {
+        app.session.finish_edit();
+    }
+    for (part, id) in writes(n, &levels, &events) {
+        let part_events = events.clone().map(|levels| part_value(&levels, part));
+        let _ = edit_commit::send(app, &part_events, "graph.node.param", |value| json!({"id": n.id.0, "param": id, "value": value}));
+    }
+}
+
+/// The parts the gesture moves and their parameters. `shown` is the value the editor started from, so each part is
+/// compared in the editor's own representation (a stored mid of 0 shows as 0.01 and is not a move). Parameters driven by
+/// an input or a function are never written: writing one would drop its function.
+fn writes(n: &Node, shown: &Levels, events: &EditEvents<Levels>) -> Vec<(LevelsPart, &'static str)> {
+    PARTS
+        .into_iter()
+        .zip(IDS)
+        .filter(|(_, id)| !n.bindings.contains_key(*id) && !n.functions.contains_key(*id))
+        .filter(|(part, _)| moves(events, *part, part_value(shown, *part)))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use materialcraft_engine::nodes::atomic::levels_fn;
 
     #[test]
     fn histogram_counts_every_value_once_per_channel() {
@@ -205,27 +193,43 @@ mod tests {
         assert_eq!(h.len(), 3);
         // Out of range and NaN values land in the end bins
         assert_eq!((h[0][255], h[1][0], h[2][0]), (4, 4, 4));
-        // The scale ignores the end bins when there is anything in between
-        assert_eq!(scale(&[[0; BINS]]), 1.0);
     }
 
     #[test]
-    fn input_handles_do_not_cross_and_mid_follows_the_range() {
-        let v = [0.2, 0.5, 0.6, 0.0, 1.0];
-        assert!((mid_position(&v) - 0.4).abs() < 1e-6);
-        // Low cannot pass high, high cannot pass low
-        assert!(drag_value(&v, 0, 0.9) < 0.6);
-        assert!(drag_value(&v, 2, 0.1) > 0.2);
-        assert_eq!(drag_value(&v, 0, -1.0), 0.0);
-        assert_eq!(drag_value(&v, 2, 2.0), 1.0);
-        // Mid is stored relative to the range, kept inside it
-        assert!((drag_value(&v, 1, 0.3) - 0.25).abs() < 1e-5);
-        assert_eq!(drag_value(&v, 1, 0.0), 0.01);
-        assert_eq!(drag_value(&v, 1, 1.0), 0.99);
-        // Output handles may cross (that inverts); NaN never escapes
-        assert_eq!(drag_value(&v, 3, 0.8), 0.8);
-        assert_eq!(drag_value(&v, 4, f32::NAN), 0.0);
-        // A collapsed range keeps mid centered
-        assert_eq!(drag_value(&[0.5, 0.3, 0.5, 0.0, 1.0], 1, 0.7), 0.5);
+    fn a_drag_writes_only_the_parts_it_moves() {
+        use craft_behavior::value::GestureId;
+        let mut node = Node::new(NodeId(1), "levels", [0.0, 0.0]);
+        // A stored mid of 0 shows as 0.01: dragging output white must not write it back
+        node.params.insert("in_mid".into(), Value::Float(0.0));
+        let current = values(&node);
+        let shown = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));
+        let mut dragged = shown;
+        dragged.out_white = 0.7;
+        let mut events = EditEvents::new();
+        events.push(EditEvent::update(GestureId::new(1), dragged));
+        assert_eq!(writes(&node, &shown, &events), vec![(LevelsPart::OutWhite, "out_high")]);
+
+        // A function-driven parameter is never written, even when the gesture moves it
+        node.functions.insert("out_high".into(), Default::default());
+        assert!(writes(&node, &shown, &events).is_empty());
+    }
+
+    #[test]
+    fn levels_curve_matches_the_engine_cook() {
+        for mid in [0.1f32, 0.5, 0.9] {
+            let mut node = Node::new(NodeId(1), "levels", [0.0, 0.0]);
+            node.params.insert("in_mid".into(), Value::Float(mid));
+            node.params.insert("in_low".into(), Value::Float(0.1));
+            node.params.insert("in_high".into(), Value::Float(0.8));
+            let [low, mid_value, high, out_low, out_high] = values(&node);
+            let levels = Levels::new(f64::from(low), gamma_of(mid_value), f64::from(high), f64::from(out_low), f64::from(out_high));
+            for step in 0..=10 {
+                let x = step as f32 / 10.0;
+                let drawn = levels.transfer_at(f64::from(x));
+                let cooked = f64::from(levels_fn(x, low, mid_value, high, out_low, out_high));
+                assert!((drawn - cooked).abs() < 1e-4, "mid {mid} at {x}: drawn {drawn}, cooked {cooked}");
+            }
+            assert!((mid_of(gamma_of(mid)) - mid).abs() < 1e-4);
+        }
     }
 }

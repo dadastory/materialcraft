@@ -3,7 +3,7 @@ AddType application/wasm .wasm
 AddType text/javascript .js
 
 <IfModule mod_deflate.c>
-  AddOutputFilterByType DEFLATE application/wasm text/javascript text/html
+  AddOutputFilterByType DEFLATE text/javascript text/html
 </IfModule>
 
 <IfModule mod_headers.c>

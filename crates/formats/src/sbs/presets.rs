@@ -36,6 +36,7 @@ pub(super) fn read(element: Node<'_, '_>, graph: &mut Graph) {
         return;
     };
 
+    let graph = &mut **graph;
     let exposed: HashMap<_, _> = graph.exposed.iter().map(|p| (p.id.as_str(), p)).collect();
     for preset in children_named(presets, "sbspreset") {
         let Some(name) = child_value(preset, "label") else {

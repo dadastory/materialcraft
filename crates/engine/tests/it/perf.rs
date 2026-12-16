@@ -12,7 +12,6 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
 fn heavy(size: u64) -> (Session, u64) {
     let mut s = sample_session();
     run(&mut s, "file.new", json!({"template": "atomics", "size": size}));
-    s.preview_size = None;
     let u = run(&mut s, "graph.node.add", json!({"def": "uniform", "params": {"color_mode": false}}))["id"].as_u64().unwrap();
     run(&mut s, "graph.exposed.add", json!({"id": "level", "default": {"t": "float", "v": 0.25}}));
     let f = json!({"nodes": [{"id": 1, "op": "get_float1", "value": {"t": "text", "v": "level"}}], "output": 1});

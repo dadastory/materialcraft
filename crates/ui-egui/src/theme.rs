@@ -2,43 +2,23 @@
 //! four brightness levels, flat faces with soft corners, panels as rounded cards and one accent
 //! colour). Our own palette and widgets; no third-party assets.
 
-use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
-use serde::{Deserialize, Serialize};
+use egui::{Color32, CornerRadius};
 
-use crate::i18n::n_;
-
-/// Settings › Interface › Brightness: the greys of the interface. The 3D and 2D views keep their
-/// studio grey in every level (they show a render, not chrome).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// The greys of the interface. The 3D and 2D views keep their studio grey in every level (they
+/// show a render, not chrome).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Brightness {
     Dark,
     MediumLight,
     Light,
-    /// Charcoal, the default. An unknown value (a newer settings file) loads as this (serde wants
-    /// it last).
+    /// Charcoal, the default.
     #[default]
-    #[serde(other)]
     MediumDark,
 }
 
-impl Brightness {
-    pub const ALL: [Brightness; 4] = [Brightness::Dark, Brightness::MediumDark, Brightness::MediumLight, Brightness::Light];
-
-    /// The English label (translated where it is shown).
-    pub fn label(self) -> &'static str {
-        match self {
-            Brightness::Dark => n_("Dark"),
-            Brightness::MediumDark => n_("Medium dark"),
-            Brightness::MediumLight => n_("Medium light"),
-            Brightness::Light => n_("Light"),
-        }
-    }
-}
-
-/// Settings › Interface › Accent color: the one colour for what is on, chosen or focused. Cyan,
-/// the default, is the app icon's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Preferences › General › Accent color: the one colour for what is on, chosen or focused. Cyan, the default, is the
+/// app icon's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Accent {
     Copper,
@@ -55,20 +35,28 @@ pub enum Accent {
 }
 
 impl Accent {
+    /// The choices in the order the Preferences list shows them.
     pub const ALL: [Accent; 8] = [Accent::Cyan, Accent::Copper, Accent::Coral, Accent::Blue, Accent::Violet, Accent::Green, Accent::Amber, Accent::Pink];
 
     /// The English label (translated where it is shown).
     pub fn label(self) -> &'static str {
         match self {
-            Accent::Cyan => n_("Cyan"),
-            Accent::Copper => n_("Copper"),
-            Accent::Coral => n_("Coral"),
-            Accent::Blue => n_("Blue"),
-            Accent::Violet => n_("Violet"),
-            Accent::Green => n_("Green"),
-            Accent::Amber => n_("Amber"),
-            Accent::Pink => n_("Pink"),
+            Accent::Cyan => "Cyan",
+            Accent::Copper => "Copper",
+            Accent::Coral => "Coral",
+            Accent::Blue => "Blue",
+            Accent::Violet => "Violet",
+            Accent::Green => "Green",
+            Accent::Amber => "Amber",
+            Accent::Pink => "Pink",
         }
+    }
+
+    /// The seeds this accent lays over the theme, its light-panel shade and its dark-panel one. Cyan, the app's own
+    /// teal, is laid over the suite theme as the others are.
+    pub(crate) fn seeds(self) -> Option<craft_theme::AccentSeeds> {
+        let rgba = |c: Color32| craft_theme::Rgba::rgb(c.r(), c.g(), c.b());
+        Some(craft_theme::AccentSeeds { light: rgba(self.colors(false).0), dark: rgba(self.colors(true).0) })
     }
 
     /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons
@@ -252,7 +240,8 @@ impl Tokens {
         }
     }
 
-    /// The tokens [`apply`] installed (the defaults before the first frame).
+    /// The tokens stored in the context (the defaults: nothing stores others since the app styles
+    /// itself through the framework theme).
     pub fn get(ctx: &egui::Context) -> Tokens {
         ctx.data(|d| d.get_temp::<Tokens>(egui::Id::NULL)).unwrap_or_default()
     }
@@ -285,145 +274,38 @@ pub fn card<R>(ui: &mut egui::Ui, t: &Tokens, margin: egui::Margin, padding: egu
         .inner
 }
 
-/// The app's fonts: egui's defaults and the Phosphor icon font (`fonts::UiFonts` adds CJK).
+/// The app's fonts: egui's defaults (craft-ui's deflated copies in the browser build) and the Phosphor icon font.
 pub fn font_definitions() -> egui::FontDefinitions {
+    #[cfg(not(target_arch = "wasm32"))]
     let mut fonts = egui::FontDefinitions::default();
+    // The web build takes egui's faces from craft-ui's deflated copies (the wasm is under a download budget), with
+    // Ubuntu-Light first in the proportional family as egui's defaults and the desktop build have it.
+    #[cfg(target_arch = "wasm32")]
+    let mut fonts = {
+        let mut fonts = craft_ui::fonts::deflated_default_definitions();
+        if let Some(proportional) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            proportional.retain(|name| name != "Ubuntu-Light");
+            proportional.insert(0, "Ubuntu-Light".to_owned());
+        }
+        fonts
+    };
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     fonts
 }
 
-/// Gives the context `fonts` through the framework runtime, which keeps its layout memory in step with them. The
-/// framework's chrome (the dock, the update dialogs) also draws in the signature and semibold families; both take the
-/// proportional faces, as MaterialCraft has no bold face. A family left out draws missing-glyph boxes.
-pub fn load_fonts(ctx: &egui::Context, mut fonts: egui::FontDefinitions) {
-    let proportional = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    fonts.families.insert(craft_ui::fonts::FontRef::signature().family(), proportional.clone());
-    fonts.families.insert(FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()), proportional);
-    craft_ui::fonts::load(ctx, fonts);
+/// The Phosphor icon faces the app's glyph labels draw from, by font name.
+pub fn icon_faces() -> std::collections::BTreeMap<String, std::sync::Arc<egui::FontData>> {
+    let mut fonts = egui::FontDefinitions { font_data: Default::default(), families: Default::default() };
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    fonts.font_data
 }
 
-/// Install the fonts (once, at startup; the app applies the style from its settings).
+/// Install the fonts.
 pub fn install(ctx: &egui::Context) {
-    load_fonts(ctx, font_definitions());
-}
-
-/// Apply brightness `b` and `accent`: store the tokens for [`Tokens::get`] and style egui with
-/// them. Cheap enough to call on a settings change, not meant for every frame.
-pub fn apply(ctx: &egui::Context, b: Brightness, accent: Accent) {
-    let t = Tokens::for_brightness(b).with_accent(accent);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Small, FontId::new(10.0, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(12.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(12.0, FontFamily::Proportional)),
-            (TextStyle::Heading, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(11.5, FontFamily::Monospace)),
-        ]
-        .into();
-        s.spacing.item_spacing = egui::vec2(6.0, 5.0);
-        s.spacing.button_padding = egui::vec2(6.0, 2.0);
-        s.spacing.interact_size = egui::vec2(24.0, 24.0);
-        s.spacing.slider_width = 120.0;
-        s.spacing.menu_margin = egui::Margin::same(6);
-        s.spacing.window_margin = egui::Margin::same(8);
-        s.animation_time = 0.08;
-        let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
-        v.panel_fill = t.panel;
-        v.window_fill = t.panel;
-        v.extreme_bg_color = t.field;
-        v.text_edit_bg_color = Some(t.field);
-        v.faint_bg_color = t.row;
-        v.code_bg_color = t.field;
-        v.window_stroke = Stroke::new(1.0, t.separator);
-        v.window_corner_radius = CornerRadius::same(10);
-        v.menu_corner_radius = CornerRadius::same(CARD_RADIUS);
-        v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if t.dark { 120 } else { 60 }) };
-        v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 70 }) };
-        v.selection.bg_fill = t.accent_dim;
-        v.selection.stroke = Stroke::new(1.0, t.accent);
-        v.hyperlink_color = t.accent;
-        let w = &mut v.widgets;
-        for (widget, fill) in [
-            (&mut w.noninteractive, t.panel),
-            (&mut w.inactive, t.button),
-            (&mut w.hovered, t.row_hover),
-            (&mut w.active, t.tool_active),
-            (&mut w.open, t.row_hover),
-        ] {
-            widget.bg_fill = fill;
-            widget.weak_bg_fill = fill;
-            widget.corner_radius = t.cr();
-            widget.fg_stroke = Stroke::new(1.0, t.text);
-        }
-        // Hovered and pressed lettering, and `RichText::strong` (captions), in the strong colour.
-        w.hovered.fg_stroke.color = t.text_strong;
-        w.active.fg_stroke.color = t.text_strong;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, t.separator);
-        // Flat buttons: the outline is the face's own colour, so only text fields show it.
-        w.inactive.bg_stroke = Stroke::new(1.0, t.button);
-        w.hovered.bg_stroke = Stroke::new(1.0, t.field_border);
-        w.active.bg_stroke = Stroke::new(1.0, t.accent);
-        v.slider_trailing_fill = true;
-        v.striped = false;
-        s.visuals = v;
-    });
+    ctx.set_fonts(font_definitions());
 }
 
 /// Uppercase panel caption (the strong text colour).
 pub fn caption(text: &str) -> egui::RichText {
     egui::RichText::new(text.to_uppercase()).size(10.5).strong()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_round_trip_and_unknown_values_load_the_defaults() {
-        for b in Brightness::ALL {
-            let json = serde_json::to_value(b).unwrap();
-            assert_eq!(serde_json::from_value::<Brightness>(json).unwrap(), b);
-        }
-        for a in Accent::ALL {
-            let json = serde_json::to_value(a).unwrap();
-            assert_eq!(serde_json::from_value::<Accent>(json).unwrap(), a);
-        }
-        assert_eq!(serde_json::to_value(Brightness::MediumDark).unwrap(), "mediumDark");
-        assert_eq!(serde_json::from_value::<Brightness>("sepia".into()).unwrap(), Brightness::MediumDark);
-        assert_eq!(serde_json::from_value::<Accent>("teal".into()).unwrap(), Accent::Cyan);
-    }
-
-    #[test]
-    fn every_brightness_and_accent_reads() {
-        // Relative luminance (WCAG) and contrast ratio.
-        let lum = |c: Color32| {
-            let ch = |v: u8| {
-                let v = f32::from(v) / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
-        };
-        let contrast = |a: Color32, b: Color32| {
-            let (x, y) = (lum(a), lum(b));
-            (x.max(y) + 0.05) / (x.min(y) + 0.05)
-        };
-        for b in Brightness::ALL {
-            for a in Accent::ALL {
-                let t = Tokens::for_brightness(b).with_accent(a);
-                assert_eq!(t.dark, matches!(b, Brightness::Dark | Brightness::MediumDark));
-                assert!(contrast(t.text, t.panel) >= 7.0, "{b:?}: text on panel");
-                assert!(contrast(t.text_dim, t.panel) >= 4.5, "{b:?}: dim text on panel");
-                assert!(contrast(t.text, t.row_selected) >= 4.5, "{b:?} {a:?}: text on a selected row");
-                assert!(contrast(t.danger, t.panel) >= 3.0 && contrast(t.warning, t.panel) >= 3.0, "{b:?}: warnings on panel");
-                assert!(contrast(t.accent, t.panel) >= 2.5, "{b:?} {a:?}: accent on panel");
-                assert!(contrast(Color32::WHITE, t.accent_strong) >= 2.5, "{b:?} {a:?}: white on accent button");
-                assert!(contrast(t.viewport_text, t.viewport) >= 3.0, "{b:?}: lettering on the views");
-                // Slider rails show on the card.
-                assert!(contrast(t.button_border, t.panel) >= 1.6, "{b:?}: rail on panel");
-            }
-        }
-        // The views keep their studio grey.
-        assert_eq!(Tokens::for_brightness(Brightness::Light).viewport, Tokens::for_brightness(Brightness::Dark).viewport);
-    }
 }

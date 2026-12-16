@@ -27,9 +27,6 @@ fn create(session: &mut Session, parameters: &Value) -> Result<Value> {
     folder_path::require(&session.pkg, parent)?;
     let name = folder_path::name(strp(parameters, "name").unwrap_or("Untitled_Folder"))?;
     folder_path::require_mutable_folder(&folder_path::join(parent, name))?;
-    if session.pkg.folder_paths().len() >= 16384 {
-        return Err(bad("folder.create", "A package supports at most 16384 folders"));
-    }
 
     let path = folder_path::join(parent, &folder_path::unique(&session.pkg, parent, name));
     folder_path::validate(&path)?;

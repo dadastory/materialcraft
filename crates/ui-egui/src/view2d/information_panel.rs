@@ -1,99 +1,129 @@
 //! The Information panel: the pixel under the pointer and the pixel under the color sampler
 
-use egui::{FontId, RichText, Sense, Stroke, Ui, vec2};
-use egui_phosphor::regular as icon;
+use craft_behavior::IconId;
+use craft_theme::{ControlSize, Srgba};
+use craft_ui::buttons::IconButton;
+use craft_ui::choice::Swatch;
+use craft_ui::contract::{Props as _, Show as _, ShowContainer as _, clicked};
+use craft_ui::display::{Divider, Icon, Shade, Text};
+use craft_ui::layout_components::{Row, Stack};
+use craft_ui::primitives::IconSpec;
+use craft_ui::sections::{HeaderAction, Panel};
+use craft_ui::style::{Ink, TypeRole};
+use egui::Ui;
 use serde_json::{Value, json};
 
 use super::pixel_readout::PixelReadout;
 use super::shown::Shown;
+use super::shown_image::ShownImage;
+use super::texel_probe::{POINTER, SAMPLER};
+use super::texel_read::TexelRead;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-use crate::theme::Tokens;
 
-const SWATCH_SIDE: f32 = 14.0;
-const TEXT_SIZE: f32 = 10.5;
-/// Space between the lines of one readout
-const LINE_SPACING: f32 = 1.0;
-/// Lines one readout takes: three color channels with their hue, saturation and value, then alpha
-const READOUT_LINES: f32 = 4.0;
-/// Space between the columns of one readout
-const COLUMN_SPACING: f32 = 14.0;
-const REMOVE_BUTTON_SIDE: f32 = 16.0;
+mod reading;
+use reading::Reading;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown) {
-    let mut close = false;
-    crate::widgets::panel_header(ui, tr("Information"), |ui| {
-        close = crate::widgets::icon_button(ui, icon::X, tr("Close the Information panel"), false, 18.0).clicked();
-    });
-
+/// `weight` is the panel's share of the row it fills; the caller (views-w4) passes it and adds no container.
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weight: f32) {
     let mut remove_sampler = false;
-    egui::ScrollArea::vertical().id_salt("view2d-information").auto_shrink([false, false]).show(ui, |ui| {
-        // Keep the sampler row fixed while pointer hover changes
-        let line_height = ui.ctx().fonts_mut(|fonts| fonts.row_height(&FontId::monospace(TEXT_SIZE))) + LINE_SPACING;
-        ui.push_id("pointer", |ui| {
-            ui.set_min_height(line_height * READOUT_LINES);
-            match app.view2d.hover {
-                Some(position) => {
-                    row(ui, &PixelReadout::at(&shown.image, position), shown.levels, false, &app.session.view2d);
+    let hover = app.view2d.hover.map(|position| held_pixel(app, ui.ctx(), shown, position, POINTER));
+    let sampler = app.session.view2d.sampler.map(|sampler| held_pixel(app, ui.ctx(), shown, PixelReadout::position(shown.size, sampler), SAMPLER));
+    let panel = Panel::new(tr("Information")).titled().actions([HeaderAction::Close]).fill_weight(weight).show(ui, |ui, _| {
+        Stack::new().show(ui, |ui, _| {
+            ui.push_id("pointer", |ui| match &hover {
+                Some(pixel) => {
+                    readout(ui, pixel, shown.levels, false, &app.session.view2d);
                 }
                 None => {
-                    ui.label(RichText::new(tr("Move the pointer over the image to read its pixels")).size(TEXT_SIZE).color(Tokens::get(ui.ctx()).text_dim));
+                    Text::new(tr("Move the pointer over the image to read its pixels")).shade(Shade::Muted).show(ui);
                 }
+            });
+
+            if let Some(sampler) = &sampler {
+                Divider::horizontal().show(ui);
+                ui.push_id("sampler", |ui| {
+                    remove_sampler = readout(ui, sampler, shown.levels, true, &app.session.view2d);
+                });
             }
         });
-
-        if let Some(sampler) = app.session.view2d.sampler {
-            ui.separator();
-            ui.push_id("sampler", |ui| {
-                remove_sampler = row(ui, &PixelReadout::at_fraction(&shown.image, sampler), shown.levels, true, &app.session.view2d);
-            });
-        }
     });
 
     if remove_sampler {
         app.run("view.2d", json!({"sampler": Value::Null}));
     }
-    if close {
+    if panel.output.closed.is_some() {
         app.run("view.2d", json!({"information": false}));
     }
 }
 
+/// The readout of the displayed pixel `position` for the readout `slot`. While a device texel is on its way, the
+/// slot keeps showing its last pixel of the same image, which names its own position, so the panel does not flicker
+fn held_pixel(app: &mut MaterialCraftApp, ctx: &egui::Context, shown: &Shown, position: [u32; 2], slot: usize) -> Reading {
+    let read = pixel(app, ctx, shown, position, slot);
+    let held = &mut app.view2d.readouts[slot];
+    match read {
+        Reading::Ready(pixel) => {
+            *held = Some((shown.key, pixel));
+            Reading::Ready(pixel)
+        }
+        Reading::Pending => held.filter(|(key, _)| *key == shown.key).map_or(Reading::Pending, |(_, pixel)| Reading::Ready(pixel)),
+        Reading::Failed => {
+            *held = None;
+            Reading::Failed
+        }
+    }
+}
+
+/// The readout of the displayed pixel `position` for the readout `slot`. A device image reads that one texel in the
+/// background, so `Pending` until it arrives; only a texel the device cannot read falls back to the host pixels
+fn pixel(app: &MaterialCraftApp, ctx: &egui::Context, shown: &Shown, position: [u32; 2], slot: usize) -> Reading {
+    let image = match &shown.image {
+        ShownImage::Host(image) => return Reading::Ready(PixelReadout::at(image, shown.size, position)),
+        ShownImage::Device(image) => image,
+    };
+    let (position, texel) = PixelReadout::source_texel(image.size, shown.size, position);
+    let wake = ctx.clone();
+    match app.view2d.probe.read(image, texel, slot, move || wake.request_repaint()) {
+        TexelRead::Ready(color) => Reading::Ready(PixelReadout::of(position, shown.size, color, shown.image.is_gray())),
+        TexelRead::Pending => Reading::Pending,
+        TexelRead::Unavailable => match shown.image.host_or_request(ctx) {
+            Some(host) => Reading::Ready(PixelReadout::at(host, shown.size, position)),
+            None if shown.image.unreadable() => Reading::Failed,
+            None => Reading::Pending,
+        },
+    }
+}
+
 /// One readout: its color, its columns and, for the sampler, a button that removes it. True when that button was clicked
-fn row(ui: &mut Ui, readout: &PixelReadout, levels: Option<u32>, sampler: bool, view: &materialcraft_engine::View2d) -> bool {
-    let tokens = Tokens::get(ui.ctx());
-    let font = FontId::monospace(TEXT_SIZE);
+fn readout(ui: &mut Ui, reading: &Reading, levels: Option<u32>, sampler: bool, view: &materialcraft_engine::View2d) -> bool {
     let mut remove = false;
+    let name = if sampler { tr("The pixel under the color sampler") } else { tr("The pixel under the pointer") };
 
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            let (swatch, response) = ui.allocate_exact_size(vec2(SWATCH_SIDE, SWATCH_SIDE), Sense::hover());
-            ui.painter().rect(swatch, 2.0, readout.swatch(view), Stroke::new(1.0, tokens.field_border), egui::StrokeKind::Inside);
-            response.on_hover_text(if sampler { tr("The pixel under the color sampler") } else { tr("The pixel under the pointer") });
-
+    Row::new().fill_width().show(ui, |ui, _| {
+        Stack::new().show(ui, |ui, _| {
+            if let Reading::Ready(readout) = reading {
+                let color = readout.swatch(view);
+                let color = Srgba::rgb(f32::from(color.r()) / 255.0, f32::from(color.g()) / 255.0, f32::from(color.b()) / 255.0);
+                Swatch::new(name, color).read_only(true).tooltip(name).show(ui);
+            }
             if sampler {
-                ui.label(RichText::new(icon::EYEDROPPER).size(13.0).color(tokens.text_dim));
-                remove = crate::widgets::icon_button(ui, icon::X, tr("Remove the color sampler"), false, REMOVE_BUTTON_SIDE).clicked();
+                Icon::new(IconSpec::svg(IconId::new("eyedropper")).ink(Ink::Muted)).show(ui);
+                let button = IconButton::new(IconSpec::svg(IconId::new("close"))).label(tr("Remove the color sampler")).size(ControlSize::Sm);
+                remove = clicked(&button.show(ui).response);
             }
         });
+        let Reading::Ready(readout) = reading else {
+            let text = if matches!(reading, Reading::Failed) { tr("The image could not be read from the GPU") } else { tr("Reading the pixel") };
+            Text::new(text).shade(Shade::Muted).show(ui);
+            return;
+        };
 
-        // The columns that do not fit beside each other continue on the next line
-        let columns = readout.columns(levels);
-        let glyph_width = ui.ctx().fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
-        let widths: Vec<f32> = columns.iter().map(|lines| lines.iter().map(String::len).max().unwrap_or(0) as f32 * glyph_width).collect();
-        ui.vertical(|ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            ui.spacing_mut().item_spacing = vec2(COLUMN_SPACING, LINE_SPACING);
-            let mut remaining = columns.as_slice();
-            for count in packed(&widths, ui.available_width(), COLUMN_SPACING) {
-                let (line, rest) = remaining.split_at(count.min(remaining.len()));
-                remaining = rest;
-                ui.horizontal_top(|ui| {
-                    for lines in line {
-                        ui.vertical(|ui| {
-                            for text in lines {
-                                ui.label(RichText::new(text).font(font.clone()).color(tokens.text));
-                            }
-                        });
+        Row::new().fill_width().wrap(true).show(ui, |ui, _| {
+            for lines in readout.columns(levels) {
+                Stack::new().show(ui, |ui, _| {
+                    for text in &lines {
+                        Text::new(text.clone()).role(TypeRole::Mono).show(ui);
                     }
                 });
             }
@@ -101,43 +131,4 @@ fn row(ui: &mut Ui, readout: &PixelReadout, levels: Option<u32>, sampler: bool, 
     });
 
     remove
-}
-
-/// How many columns each line holds: as many as fit in `available`, in order, and at least one per line
-fn packed(widths: &[f32], available: f32, spacing: f32) -> Vec<usize> {
-    let mut lines = Vec::new();
-    let mut held = 0;
-    let mut used = 0.0;
-
-    for width in widths {
-        let wider = if held == 0 { *width } else { used + spacing + width };
-        if held > 0 && wider > available {
-            lines.push(held);
-            held = 1;
-            used = *width;
-        } else {
-            held += 1;
-            used = wider;
-        }
-    }
-    if held > 0 {
-        lines.push(held);
-    }
-    lines
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn columns_that_do_not_fit_continue_on_the_next_line() {
-        let widths = [100.0, 80.0, 60.0];
-
-        assert_eq!(packed(&widths, 300.0, 10.0), [3], "all three and their two gaps take 260");
-        assert_eq!(packed(&widths, 250.0, 10.0), [2, 1]);
-        assert_eq!(packed(&widths, 150.0, 10.0), [1, 2]);
-        assert_eq!(packed(&widths, 10.0, 10.0), [1, 1, 1], "a column wider than the panel still gets its line");
-        assert!(packed(&[], 100.0, 10.0).is_empty());
-    }
 }

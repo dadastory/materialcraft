@@ -14,14 +14,30 @@ pub use export_settings::{BatchExportSettings, ExportSettings, ExportTab, output
 pub use material_export_settings::MaterialExportSettings;
 pub use texture_depth::TextureDepth;
 
-use egui::{RichText, Ui, vec2};
-use egui_phosphor::regular as icon;
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use craft_behavior::{SelectionChange, keyed};
+use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
+use craft_ui::contract::{Bind, CollectionEvent, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, clicked};
+use craft_ui::dialog::Dialog;
+use craft_ui::display::{Shade, Text};
+use craft_ui::form::{Field, FieldGroup};
+use craft_ui::layout_components::Row;
+#[cfg(not(target_arch = "wasm32"))]
+use craft_ui::patterns::form_dialogs::{BrowseLook, PathRow};
+use craft_ui::pickers::{ComboBox, Select};
+use craft_ui::sections::{DialogRole, FooterButton};
+use craft_ui::style::TypeRole;
+use craft_ui::tabs::{Tab, TabKind, TabStrip};
+use craft_ui::text::link_toggle;
+use egui::Ui;
 use materialcraft_engine::core::Graph;
 use serde_json::{Value, json};
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-use crate::theme::Tokens;
 
 /// Output sizes the size lists offer; 0 keeps the graph's size
 const SIZES: [u32; 7] = [0, 256, 512, 1024, 2048, 4096, 8192];
@@ -29,13 +45,9 @@ const SIZES: [u32; 7] = [0, 256, 512, 1024, 2048, 4096, 8192];
 /// File name patterns the Pattern menu offers
 const PATTERNS: [&str; 3] = ["$(graph)_$(identifier)", "$(identifier)", "$(graph)_$(usage)"];
 
-/// What the window's buttons asked for this frame
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    Export,
-    SaveSettings,
-    Close,
-}
+/// The footer buttons by the index they are given to the dialog
+const EXPORT_BUTTON: usize = 0;
+const SAVE_BUTTON: usize = 1;
 
 /// Open the Export window on `tab`
 pub(crate) fn open(app: &mut MaterialCraftApp, tab: ExportTab) {
@@ -48,110 +60,146 @@ pub(crate) fn open(app: &mut MaterialCraftApp, tab: ExportTab) {
 }
 
 /// Draw the window on a copy of the saved settings: Save settings and Export keep it, Close drops it
-pub(crate) fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut open = true;
-    let mut action = None;
     let mut draft = app.ui.export_draft.take().unwrap_or_else(|| app.ui.export.clone());
-    crate::windows::modal(ctx, "export", tr("Export"), &mut open, vec2(640.0, 560.0), |ui| {
-        ui.set_min_width(600.0);
+    let export_label = match app.ui.export_tab {
+        ExportTab::FromGraph => "Export outputs",
+        ExportTab::Batch => "Start export",
+        ExportTab::MaterialX | ExportTab::Mcmat => "Export",
+    };
+    // Export and Save settings keep the window open: Export closes it only when the export went through
+    let buttons = [
+        FooterButton::new(tr(export_label), DialogRole::Accept).stays_open(true),
+        FooterButton::new(tr("Save settings"), DialogRole::Other).stays_open(true),
+        FooterButton::new(tr("Close"), DialogRole::Cancel),
+    ];
+    let shown = Dialog::new(tr("Export")).id_salt("export").opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
         tabs(ui, &mut app.ui.export_tab);
-        ui.separator();
-
         let tab = app.ui.export_tab;
         match tab {
             ExportTab::FromGraph => from_graph(app, ui, &mut draft),
             ExportTab::Batch => batch(app, ui, &mut draft),
             ExportTab::MaterialX | ExportTab::Mcmat => material_tab::show(app, ui, &mut draft, tab),
         }
-
-        ui.add_space(8.0);
-        action = footer(ui, tab);
     });
 
-    let close = match action {
-        Some(Action::Export) => {
+    let mut close = false;
+    match shown.output.picked {
+        Some(EXPORT_BUTTON) => {
             app.ui.export = draft.clone();
-            export(app, &draft)
+            close = export(app, &draft);
         }
-        Some(Action::SaveSettings) => {
+        Some(SAVE_BUTTON) => {
             app.ui.export = draft.clone();
             app.toast(tr("Export settings saved"), false);
-            false
         }
-        Some(Action::Close) => true,
-        None => false,
-    };
+        _ => {}
+    }
+    let browse = shown.inner.unwrap_or(false) && open && !close;
+    let root = draft.material.root.clone();
+    // Any close drops the draft: the next opening starts from the saved settings
     if open && !close {
         app.ui.export_draft = Some(draft);
     } else {
         app.ui.windows.export = false;
     }
+    // The pick answers into the draft, which is back in the app by now
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if browse {
+            let tab = app.ui.export_tab;
+            match tab {
+                ExportTab::FromGraph | ExportTab::Batch => {
+                    crate::native_dialogs::ask(app, craft_host::PickRequest::folder("export"), crate::native_dialogs::Then::ExportDestination(tab));
+                }
+                ExportTab::MaterialX | ExportTab::Mcmat => material_tab::ask_destination(app, tab, &root),
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (browse, root);
 }
 
+/// The strip of tabs; a pick makes it the shown tab
 fn tabs(ui: &mut Ui, current: &mut ExportTab) {
-    ui.horizontal(|ui| {
-        for tab in ExportTab::ALL {
-            let button = ui.selectable_label(*current == tab, tr(tab.label()));
-            crate::widgets::name(&button, egui::Role::Tab, tab.label());
-            if button.clicked() {
-                *current = tab;
+    let source = keyed(&ExportTab::ALL[..], |tab: &ExportTab| *tab).with_text(|tab| Cow::Borrowed(tr(tab.label())));
+    let out = TabStrip::new(tr("Export tabs"))
+        .kind(TabKind::Text)
+        .shown(*current)
+        .natural_height(true)
+        .show_items(ui, &source, &mut |tab, _| Tab::new(tr(tab.label())));
+    for event in out.response.events {
+        if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
+            && let Some(chosen) = keys.last()
+        {
+            *current = *chosen;
+        }
+    }
+}
+
+/// The open graph's outputs; true when Browse was pressed on the destination
+fn from_graph(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings) -> bool {
+    let browse = image_options(app, ui, settings);
+    let graph = app.session.graph().ok().filter(|graph| graph.function.is_none());
+    outputs_section(ui, settings, &mut app.ui.export_closed, graph.as_slice());
+
+    Row::new().show(ui, |ui, _| {
+        let _ = Checkbox::new(Bind::bound(&mut settings.automatic)).label(tr("Automatic export when outputs change")).show(ui);
+        if settings.automatic {
+            Text::new(tr("not available yet")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        }
+    });
+    browse
+}
+
+/// Every Material graph's outputs at one size; true when Browse was pressed on the destination
+fn batch(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings) -> bool {
+    let browse = image_options(app, ui, settings);
+    let graphs: Vec<_> = app.session.pkg.graphs.iter().filter(|graph| graph.function.is_none()).collect();
+    outputs_section(ui, settings, &mut app.ui.export_closed, &graphs);
+
+    let sizes = size_entries();
+    let size = &mut settings.batch;
+    let (mut width, mut height, mut linked) = (size.width, size.height, size.linked);
+    Row::new().show(ui, |ui, _| {
+        Text::new(format!("{}:", tr("Output size"))).shade(Shade::Muted).show(ui);
+        let _ = Select::new(tr("Output width"), Bind::bound(&mut width), &sizes).show(ui);
+        let _ = link_toggle(tr("Link width and height"), Bind::bound(&mut linked)).show(ui);
+        let _ = Select::new(tr("Output height"), Bind::bound(&mut height), &sizes).show(ui);
+    });
+    // The graph's own size applies to both sides, and linked sides follow the one that changed
+    if width != size.width {
+        height = if linked || width == 0 || height == 0 { width } else { height };
+    } else if height != size.height {
+        width = if linked || width == 0 || height == 0 { height } else { width };
+    }
+    (size.width, size.height, size.linked) = (width, height, linked);
+    browse
+}
+
+/// The "Outputs" heading, the outputs table and the All and None buttons
+fn outputs_section(ui: &mut Ui, settings: &mut ExportSettings, closed: &mut BTreeSet<String>, graphs: &[&Graph]) {
+    Text::new(tr("Outputs")).role(TypeRole::BodyStrong).show(ui);
+    outputs::table(ui, settings, closed, graphs);
+    Row::new().show(ui, |ui, _| {
+        for (label, include) in [("All", true), ("None", false)] {
+            if clicked(&Button::new(tr(label)).show(ui)) {
+                for graph in graphs {
+                    settings.include_all(graph, include);
+                }
             }
         }
     });
 }
 
-fn from_graph(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings) {
-    image_options(app, ui, settings);
-
-    let graph = app.session.graph().ok().filter(|graph| graph.function.is_none());
-    ui.add_space(6.0);
-    ui.label(RichText::new(tr("Outputs")).strong());
-    outputs::tree(ui, settings, graph.as_slice());
-    all_or_none(ui, settings, graph.as_slice());
-
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let automatic = ui.checkbox(&mut settings.automatic, tr("Automatic export when outputs change"));
-        crate::widgets::name(&automatic, egui::Role::CheckBox, "Automatic export when outputs change");
-        if settings.automatic {
-            ui.label(RichText::new(tr("not available yet")).size(11.0).color(Tokens::get(ui.ctx()).text_dim));
-        }
-    });
+/// The entries of the size lists; 0 is the graph's size
+fn size_entries() -> Vec<Entry<u32>> {
+    SIZES.iter().map(|&size| Entry::new(size, if size == 0 { tr("Graph's size").to_owned() } else { size.to_string() })).collect()
 }
 
-fn batch(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings) {
-    image_options(app, ui, settings);
-
-    let graphs: Vec<_> = app.session.pkg.graphs.iter().filter(|graph| graph.function.is_none()).collect();
-    ui.add_space(6.0);
-    ui.label(RichText::new(tr("Outputs")).strong());
-    outputs::tree(ui, settings, &graphs);
-    all_or_none(ui, settings, &graphs);
-
-    ui.add_space(4.0);
-    let size = &mut settings.batch;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{}:", tr("Output size"))).color(Tokens::get(ui.ctx()).text_dim));
-        let (mut width, mut height) = (size.width, size.height);
-        size_menu(ui, "Output width", 110.0, &mut width);
-        let link = if size.linked { icon::LINK } else { icon::LINK_BREAK };
-        if crate::widgets::icon_button(ui, link, tr("Link width and height"), size.linked, 22.0).clicked() {
-            size.linked = !size.linked;
-        }
-        size_menu(ui, "Output height", 110.0, &mut height);
-
-        // The graph's own size applies to both sides, and linked sides follow the one that changed
-        if width != size.width {
-            height = if size.linked || width == 0 || height == 0 { width } else { height };
-        } else if height != size.height {
-            width = if size.linked || width == 0 || height == 0 { height } else { width };
-        }
-        (size.width, size.height) = (width, height);
-    });
-}
-
-/// Destination, format, bit depth, file name pattern and its preview
-fn image_options(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings) {
+/// Destination, format, bit depth, file name pattern and its preview; true when Browse was pressed on the destination
+fn image_options(app: &MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings) -> bool {
     let preview_graph = if app.ui.export_tab == ExportTab::Batch {
         app.session.pkg.graphs.iter().find(|graph| graph.function.is_none())
     } else {
@@ -159,89 +207,39 @@ fn image_options(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportS
     };
     let preview = preview_graph.and_then(|graph| preview_file(settings, graph)).unwrap_or_default();
 
-    form(ui, "export-image-options", |ui, width| {
+    let formats: Vec<Entry<String>> = ExportFormat::all()
+        .map(|format| {
+            let title = format.title();
+            if format.available {
+                Entry::new(format.extension.to_string(), title)
+            } else {
+                Entry::new(format.extension.to_string(), format!("{title} - {}", tr("not available yet"))).closed_label(title)
+            }
+        })
+        .collect();
+    let depths = [(0, "Output's format"), (8, "8 bits"), (16, "16 bits"), (32, "32 bits float")].map(|(depth, label)| Entry::new(depth, tr(label)));
+    let patterns: Vec<Entry<String>> = PATTERNS.iter().map(|pattern| Entry::new((*pattern).to_owned(), *pattern)).collect();
+
+    let browse = std::cell::Cell::new(false);
+    FieldGroup::new(tr("Image options")).show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            form_label(ui, tr("Destination"));
-            if path_field(ui, &mut settings.destination, width) {
-                let tab = app.ui.export_tab;
-                crate::native_dialogs::ask(app, craft_dialogs::FileDialog::folder(), crate::native_dialogs::Then::ExportDestination(tab));
-            }
-            ui.end_row();
-        }
-        form_label(ui, tr("Format"));
-        let selected = ExportFormat::find(&settings.format).map_or_else(|| settings.format.clone(), ExportFormat::title);
-        dropdown(ui, "Format", width, selected, |ui| {
-            for format in ExportFormat::all() {
-                let title = if format.available { format.title() } else { format!("{} - {}", format.title(), tr("not available yet")) };
-                ui.selectable_value(&mut settings.format, format.extension.to_string(), title);
-            }
+        Field::new(tr("Destination")).show(ui, |ui, _| {
+            browse.set(PathRow::new(tr("Destination"), Bind::bound(&mut settings.destination)).browse_look(BrowseLook::Icon).show(ui).browse);
         });
-        ui.end_row();
-
-        form_label(ui, tr("Bit depth"));
-        let depth_label = match settings.depth {
-            8 => "8 bits",
-            16 => "16 bits",
-            32 => "32 bits float",
-            _ => "Output's format",
-        };
-        dropdown(ui, "Bit depth", width, tr(depth_label), |ui| {
-            for (depth, label) in [(0, "Output's format"), (8, "8 bits"), (16, "16 bits"), (32, "32 bits float")] {
-                ui.selectable_value(&mut settings.depth, depth, tr(label));
-            }
+        Field::new(tr("Format")).show(ui, |ui, _| {
+            let _ = Select::new(tr("Format"), Bind::bound(&mut settings.format), &formats).sizing(Sizing::FillWidth).show(ui);
         });
-        ui.end_row();
-
-        form_label(ui, tr("Pattern"));
-        ui.horizontal(|ui| {
-            let field = ui.add(egui::TextEdit::singleline(&mut settings.pattern).desired_width(width - 34.0));
-            crate::widgets::name(&field, egui::Role::TextInput, "Pattern");
-            ui.menu_button(icon::CARET_DOWN, |ui| {
-                for pattern in PATTERNS {
-                    if ui.button(pattern).clicked() {
-                        settings.pattern = pattern.to_string();
-                        ui.close();
-                    }
-                }
-            });
+        Field::new(tr("Bit depth")).show(ui, |ui, _| {
+            let _ = Select::new(tr("Bit depth"), Bind::bound(&mut settings.depth), &depths).sizing(Sizing::FillWidth).show(ui);
         });
-        ui.end_row();
-
-        form_label(ui, tr("Preview"));
-        ui.label(RichText::new(preview).italics());
-        ui.end_row();
+        Field::new(tr("Pattern")).show(ui, |ui, _| {
+            let _ = ComboBox::new(tr("Pattern"), Bind::bound(&mut settings.pattern), &patterns).show(ui);
+        });
+        Field::new(tr("Preview")).show(ui, |ui, _| {
+            Text::new(preview.clone()).italic().show(ui);
+        });
     });
-}
-
-/// Labelled rows whose fields line up and share the window's width
-pub(super) fn form(ui: &mut Ui, id: &str, rows: impl FnOnce(&mut Ui, f32)) {
-    const LABEL_WIDTH: f32 = 130.0;
-
-    let field_width = (ui.available_width() - LABEL_WIDTH - 10.0).max(120.0);
-    egui::Grid::new(id).num_columns(2).min_col_width(LABEL_WIDTH).spacing([10.0, 6.0]).show(ui, |ui| rows(ui, field_width));
-}
-
-/// A row label, right-aligned against its field
-pub(super) fn form_label(ui: &mut Ui, text: &str) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(format!("{text}:")).color(Tokens::get(ui.ctx()).text_dim)));
-}
-
-/// A dropdown `width` wide whose list shows every choice, named `name` for screen readers and tests
-pub(super) fn dropdown(ui: &mut Ui, name: &str, width: f32, selected: impl Into<egui::WidgetText>, choices: impl FnOnce(&mut Ui)) {
-    let combo = egui::ComboBox::from_id_salt(("export-dropdown", name)).width(width).height(400.0).selected_text(selected).show_ui(ui, choices);
-    crate::widgets::name(&combo.response, egui::Role::ComboBox, name);
-}
-
-/// A path field with a button that asks for the path; true when the button was clicked
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn path_field(ui: &mut Ui, path: &mut String, width: f32) -> bool {
-    ui.horizontal(|ui| {
-        let field = ui.add(egui::TextEdit::singleline(path).desired_width(width - 34.0));
-        crate::widgets::name(&field, egui::Role::TextInput, "Destination");
-        crate::widgets::icon_button(ui, icon::FOLDER_OPEN, tr("Choose..."), false, 22.0).clicked()
-    })
-    .inner
+    browse.get()
 }
 
 /// The file name the first checked output of `graph` is written to
@@ -252,52 +250,14 @@ fn preview_file(settings: &ExportSettings, graph: &Graph) -> Option<String> {
     Some(format!("{name}.{}", settings.format))
 }
 
-fn all_or_none(ui: &mut Ui, settings: &mut ExportSettings, graphs: &[&Graph]) {
-    ui.horizontal(|ui| {
-        for (label, include) in [("All", true), ("None", false)] {
-            if ui.add(egui::Button::new(tr(label)).min_size(vec2(100.0, 0.0))).clicked() {
-                for graph in graphs {
-                    settings.include_all(graph, include);
-                }
-            }
-        }
-    });
-}
-
-/// A list of output sizes; 0 is the graph's size
-pub(super) fn size_menu(ui: &mut Ui, name: &str, width: f32, pixels: &mut u32) {
-    let label = |size: u32| if size == 0 { tr("Graph's size").to_string() } else { size.to_string() };
-    dropdown(ui, name, width, label(*pixels), |ui| {
-        for size in SIZES {
-            ui.selectable_value(pixels, size, label(size));
-        }
-    });
-}
-
-fn footer(ui: &mut Ui, tab: ExportTab) -> Option<Action> {
-    let export_label = match tab {
-        ExportTab::FromGraph => "Export outputs",
-        ExportTab::Batch => "Start export",
-        ExportTab::MaterialX | ExportTab::Mcmat => "Export",
-    };
-    let width = (ui.available_width() - 16.0) / 3.0;
-    let mut action = None;
-    ui.horizontal(|ui| {
-        if ui.add(crate::widgets::primary_button(ui, tr(export_label)).min_size(vec2(width, 26.0))).clicked() {
-            action = Some(Action::Export);
-        }
-        if ui.add(egui::Button::new(tr("Save settings")).min_size(vec2(width, 26.0))).clicked() {
-            action = Some(Action::SaveSettings);
-        }
-        if ui.add(egui::Button::new(tr("Close")).min_size(vec2(width, 26.0))).clicked() {
-            action = Some(Action::Close);
-        }
-    });
-    action
-}
-
 /// Export what the current tab describes; true when the window can close
 fn export(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
+    // The window's destination may be anywhere: an agent exports with outputs_export or material_export into its folders
+    if app.agent_driven() {
+        app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
+        return false;
+    }
+    crate::edit_commit::flush_pending_text(app);
     match app.ui.export_tab {
         ExportTab::MaterialX | ExportTab::Mcmat => publish(app, settings),
         ExportTab::FromGraph => {
@@ -348,12 +308,24 @@ fn export_images(app: &mut MaterialCraftApp, settings: &ExportSettings, graphs: 
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut files = 0;
-        for request in requests {
-            let Some(result) = app.run("file.export", request) else { return false };
-            files += result["files"].as_array().map_or(0, Vec::len);
+        if app.material_export.busy() {
+            app.toast(tr("An export is running"), true);
+            return false;
         }
-        app.toast(format!("{} {files} {}", tr("Exported"), tr("files")), false);
+        app.material_export.submit(&app.session, move |session| {
+            let mut count = 0;
+            for request in requests {
+                match materialcraft_engine::execute(session, "file.export", &request) {
+                    Ok(result) => count += result["files"].as_array().map_or(0, Vec::len),
+                    Err(error) if count > 0 => {
+                        return Err(crate::i18n::trf("Exported {count} files. {error}", &[("count", &count), ("error", &error)]));
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Ok(crate::i18n::trf("Exported {count} files", &[("count", &count)]))
+        });
+        app.toast(tr("Exporting images"), false);
         true
     }
 }
@@ -394,8 +366,8 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if app.material_export_job.is_some() {
-            app.toast(tr("A material export is running"), true);
+        if app.material_export.busy() {
+            app.toast(tr("An export is running"), true);
             return false;
         }
 
@@ -404,49 +376,33 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
             return false;
         }
 
-        let package = app.session.pkg.clone();
-        let environment = app.session.environment;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let worker = std::thread::Builder::new().name("materialcraft-publish".into()).spawn(move || {
-            let mut session = materialcraft_engine::Session::new(package);
-            session.environment = environment;
-            let result = materialcraft_engine::execute(&mut session, command, &params).map_err(|e| e.to_string());
-            let _ = sender.send(result);
+        app.material_export.submit(&app.session, move |session| {
+            materialcraft_engine::execute(session, command, &params).map(|report| material_export_message(&report)).map_err(|error| error.to_string())
         });
-        match worker {
-            Ok(_) => {
-                app.material_export_job = Some(receiver);
-                app.toast(tr("Exporting material"), false);
-                true
-            }
-            Err(error) => {
-                app.toast(error.to_string(), true);
-                false
-            }
-        }
+        app.toast(tr("Exporting material"), false);
+        true
     }
     #[cfg(target_arch = "wasm32")]
     {
+        let name = materialcraft_engine::formats::safe_file_name(&graph.name);
+        // The download is handed to the file service, whose answer toasts the outcome
         let result = if command == "file.exportMaterial" {
-            materialcraft_engine::material_cmds::material_bytes(&app.session, index).map_err(|e| e.to_string()).and_then(|bytes| {
-                let name = format!("{}.mcmat", materialcraft_engine::formats::safe_file_name(&graph.name));
-                crate::web_files::download(&name, &bytes).map(|()| Value::Null)
+            materialcraft_engine::material_cmds::material_bytes(&app.session, index).map_err(|e| e.to_string()).map(|bytes| {
+                crate::web_files::download(app, &format!("{name}.mcmat"), bytes);
+                Value::Null
             })
         } else {
-            materialcraft_engine::material_bake::export(&app.session, &params, materialcraft_engine::material_bake::read_input)
-                .map_err(|e| e.to_string())
-                .and_then(|(files, report)| {
-                    let files = files.into_iter().map(|f| (f.file, f.bytes)).collect::<Vec<_>>();
-                    crate::web_files::download(
-                        &format!("{}_materialx.zip", materialcraft_engine::formats::safe_file_name(&graph.name)),
-                        &crate::web_files::zip_files(&files)?,
-                    )
-                    .map(|()| report)
-                })
+            crate::web_files::export_download(&app.session, &params, format!("{name}_materialx.zip"), true).map(|(file, bytes, report)| {
+                crate::web_files::download(app, &file, bytes);
+                report
+            })
         };
         match result {
             Ok(report) => {
-                app.toast(material_export_message(&report), false);
+                // The download's own toast reports success; this one only adds the unmapped report
+                if report["unmapped"].as_array().is_some_and(|unmapped| !unmapped.is_empty()) {
+                    app.toast(material_export_message(&report), false);
+                }
                 true
             }
             Err(error) => {
@@ -457,24 +413,66 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
     }
 }
 
+/// Report each export that finished since the last pass
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let Some(job) = &app.material_export_job else { return };
-    let result = match job.try_recv() {
-        Ok(result) => result,
-        Err(std::sync::mpsc::TryRecvError::Empty) => {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            return;
+pub(crate) fn poll(app: &mut MaterialCraftApp) {
+    // A refused worker spawn leaves the export queued with no lane; without this `busy()` refuses every later export
+    app.material_export.queue.resume();
+    while let Some(done) = app.material_export.queue.try_recv() {
+        match done.result {
+            Ok(message) => app.toast(message, false),
+            Err(error) => {
+                if app.material_export.quit_after_export {
+                    app.material_export.quit_after_export = false;
+                    app.quit_confirmed = false;
+                }
+                app.toast(error, true);
+            }
         }
-        Err(error) => Err(error.to_string()),
-    };
-    app.material_export_job = None;
-    match result {
-        Ok(report) => {
-            app.toast(material_export_message(&report), false);
-        }
-        Err(error) => app.toast(error, true),
     }
+}
+
+/// One submitted image batch or material publication, including its completion message.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PublishJobs {
+    queue: craft_host::queue::JobQueue<(), Result<String, String>>,
+    pub(crate) quit_after_export: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PublishJobs {
+    /// A queue that runs its jobs on `jobs` and wakes the UI through `wake` when one finishes.
+    pub(crate) fn new(jobs: std::sync::Arc<dyn craft_host::Jobs>, wake: craft_host::Wake) -> Self {
+        let options = craft_host::queue::QueueOptions { lanes: 1, name: "materialcraft-publish", ..craft_host::queue::QueueOptions::default() };
+        Self { queue: craft_host::queue::JobQueue::new(jobs, wake, options), quit_after_export: false }
+    }
+
+    /// True while a job is queued, running or finished and not yet drained, so a second export is refused.
+    pub(crate) fn busy(&self) -> bool {
+        let counts = self.queue.counts();
+        counts.queued + counts.running + counts.finished > 0
+    }
+
+    fn submit(&self, source: &materialcraft_engine::Session, job: impl FnOnce(&mut materialcraft_engine::Session) -> Result<String, String> + Send + 'static) {
+        let snapshot = source.export_snapshot();
+        self.queue.submit((), craft_host::queue::Priority::VISIBLE, move |_| reported(|| job(&mut snapshot())));
+    }
+
+    /// True while an export waits for a worker: one the host could not start is started by a later pass.
+    pub(crate) fn waiting(&self) -> bool {
+        self.queue.counts().queued > 0
+    }
+}
+
+/// How often a window with an export waiting for a worker asks the queue to start it again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The outcome of `job`; a panic in it is an error to toast, as the queue would otherwise file no result and the
+/// export would vanish without a word.
+#[cfg(not(target_arch = "wasm32"))]
+fn reported(job: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| Err(tr("The export stopped unexpectedly").to_string()))
 }
 
 /// Keep native and browser exports explicit about omitted shader connections.

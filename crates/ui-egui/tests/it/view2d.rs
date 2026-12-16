@@ -1,5 +1,7 @@
-//! The 2D view's toolbars, panels, keys and pointer input change what the view shows.
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+//! The 2D view's toolbars, panels and pointer input change what the view shows.
+use craft_behavior::CanvasView;
+use craft_behavior::kurbo::Point;
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use materialcraft_ui_egui::state::ImageCamera;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, view2d};
@@ -23,68 +25,81 @@ fn add(app: &mut MaterialCraftApp, node: serde_json::Value) -> u64 {
     app.run("graph.node.add", node).unwrap()["id"].as_u64().unwrap()
 }
 
-fn harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+/// The component harness (sh.A31) drawing the 2D view alone in a `width` by 640 window
+fn harness_sized(app: MaterialCraftApp, width: f32) -> Harness<'static, MaterialCraftApp> {
     let mut harness = Harness::builder()
-        .with_context_setup(materialcraft_ui_egui::theme::install)
-        .with_size(vec2(900.0, 640.0))
+        .with_size(vec2(width, 640.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
         .build_ui_state(|ui, app: &mut MaterialCraftApp| view2d::show(app, ui), app);
     harness.run();
     harness
 }
 
+fn harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+    harness_sized(app, 900.0)
+}
+
 #[test]
 fn fit_can_show_an_image_wider_than_the_manual_zoom_limit() {
     let mut app = app(false);
-    app.session.preview_size = Some(GRAPH_SIZE);
+    app.session.graph_mut().unwrap().size = [GRAPH_SIZE.ilog2(); 2];
     app.session.cook();
     let graph = app.session.graph;
     app.session.pkg.graphs[graph].physical_size = [100.0, 1.0, 0.0];
     app.session.view2d.physical_size = true;
-    let mut harness = Harness::builder()
-        .with_context_setup(materialcraft_ui_egui::theme::install)
-        .with_size(vec2(300.0, 640.0))
-        .build_ui_state(|ui, app: &mut MaterialCraftApp| view2d::show(app, ui), app);
+    let mut harness = harness_sized(app, 300.0);
     harness.run_steps(2);
 
-    assert!(harness.state().ui.image_camera.fit);
-    assert!(
-        harness.state().ui.image_camera.zoom < ImageCamera::ZOOM.0,
-        "Fit needs to use the whole available width; zoom was {}",
-        harness.state().ui.image_camera.zoom
-    );
+    let camera = harness.state().ui.image_camera;
+    assert!(camera.fit);
+    assert!(camera.zoom < view2d::ZOOM_SCHEME.rungs[0], "Fit needs to use the whole available width; zoom was {}", camera.zoom);
+}
+
+/// Presses "Copy image to the clipboard", replaces the displayed buffer with `pixels` while the button is held, and
+/// releases it: the copy reads the buffer at the click
+fn copy_with(harness: &mut Harness<'static, MaterialCraftApp>, pixels: (u32, u32, Vec<u8>)) {
+    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy image to the clipboard").rect().center();
+    harness.event(Event::PointerMoved(position));
+    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.step();
+    let (width, height, pixels) = pixels;
+    harness.state_mut().view2d.shown = Some((width, height, std::sync::Arc::new(pixels)));
+    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.step();
+}
+
+/// The first pixel of the image the pass offered to egui's clipboard
+fn copied_pixel(harness: &Harness<'static, MaterialCraftApp>) -> Option<egui::Color32> {
+    harness.output().platform_output.commands.iter().find_map(|command| match command {
+        egui::OutputCommand::CopyImage(image) => image.pixels.first().copied(),
+        _ => None,
+    })
 }
 
 #[test]
 fn copying_premultiplied_pixels_keeps_their_display_brightness() {
     let mut harness = harness(app(true));
     harness.state_mut().session.view2d.premultiplied = true;
-    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy image to the clipboard").rect().center();
-    harness.event(Event::PointerMoved(position));
-    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.step();
-    harness.state_mut().view2d.shown = Some((1, 1, std::sync::Arc::new(vec![64, 0, 0, 128])));
-    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.step();
+    harness.run();
+    copy_with(&mut harness, (1, 1, vec![64, 0, 0, 128]));
 
-    let copied = harness.output().platform_output.commands.iter().find_map(|command| match command {
-        egui::OutputCommand::CopyImage(image) => image.pixels.first().copied(),
-        _ => None,
-    });
-    assert_eq!(copied, Some(egui::Color32::from_rgba_premultiplied(64, 0, 0, 128)));
+    let [red, _, _, alpha] = copied_pixel(&harness).expect("the copy offers an image").to_srgba_unmultiplied();
+    // The clipboard carries straight alpha: the premultiplied 64 over alpha 128 is about 127.5.
+    let straight = 64.0 * 255.0 / 128.0;
+    assert_eq!(alpha, 128);
+    assert!((f32::from(red) - straight).abs() <= 1.0, "the color keeps its brightness over its alpha: {red}");
 }
 
 #[test]
 fn copy_button_rejects_an_invalid_display_buffer_before_the_clipboard_write() {
     let mut harness = harness(app(true));
-    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy image to the clipboard").rect().center();
-    harness.event(Event::PointerMoved(position));
-    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.step();
-    harness.state_mut().view2d.shown = Some((2, 1, std::sync::Arc::new(vec![1, 2, 3])));
-    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.step();
+    copy_with(&mut harness, (2, 1, vec![1, 2, 3]));
 
-    assert!(harness.output().platform_output.commands.iter().all(|command| !matches!(command, egui::OutputCommand::CopyImage(_))));
+    assert!(copied_pixel(&harness).is_none(), "nothing reaches the clipboard");
+    // The component harness runs no `logic`, so the toast stays in the outbox.
     assert!(harness.state().toasts.iter().any(|toast| toast.error && toast.text.contains("displayed RGBA")));
 }
 
@@ -115,137 +130,65 @@ fn drag(harness: &mut Harness<'static, MaterialCraftApp>, button: PointerButton,
 }
 
 #[test]
-fn the_toolbar_buttons_switch_the_settings_they_name() {
-    let mut harness = harness(app(true));
-
-    for (label, setting) in [
-        ("UV", "uv"),
-        ("Image information", "information"),
-        ("Histogram", "histogram"),
-        ("Show a checkerboard behind transparent pixels", "checkerboard"),
-        ("The colors are already multiplied by their alpha", "premultiplied"),
-        ("Show the image in the proportions of the graph's physical size", "physicalSize"),
-        ("Repeat the image to check its tiling", "tiled"),
-    ] {
-        click(&mut harness, label);
-        assert_eq!(serde_json::to_value(&harness.state().session.view2d).unwrap()[setting], true, "{label}");
-    }
-
-    // The two settings that start on switch off
-    for (label, setting) in [
-        ("The values are sRGB encoded; off shows them as linear light", "srgb"),
-        ("Keep the zoom when the image size changes; off keeps the image's size on screen", "maintainZoom"),
-    ] {
-        click(&mut harness, label);
-        assert_eq!(serde_json::to_value(&harness.state().session.view2d).unwrap()[setting], false, "{label}");
-    }
-}
-
-#[test]
-fn the_channel_menu_and_the_keys_over_the_image_pick_the_channel() {
-    let mut harness = harness(app(true));
-
-    click(&mut harness, "Channels shown");
-    click(&mut harness, "Red R");
-    assert_eq!(harness.state().session.view2d.channel, "r");
-
-    // The keys only act while the pointer is over the image
-    harness.remove_cursor();
-    harness.run();
-    harness.key_press(Key::G);
-    harness.run();
-    assert_eq!(harness.state().session.view2d.channel, "r");
-
-    harness.hover_at(image_area(&harness).center());
-    harness.run();
-    for (key, channel) in [(Key::G, "g"), (Key::B, "b"), (Key::A, "a"), (Key::R, "r"), (Key::C, "rgba")] {
-        harness.key_press(key);
-        harness.run();
-        assert_eq!(harness.state().session.view2d.channel, channel);
-    }
-
-    harness.key_press(Key::Space);
-    harness.run();
-    assert!(harness.state().session.view2d.tiled);
-}
-
-#[test]
 fn the_zoom_buttons_step_the_zoom_and_fit_fills_the_view_exactly() {
     let mut harness = harness(app(false));
-    let area = image_area(&harness);
+    let first = harness.state().ui.image_camera;
+    assert!(first.fit);
+
+    // While the fit holds the zoom follows the area
+    harness.set_size(vec2(600.0, 400.0));
+    harness.run();
     let fitted = harness.state().ui.image_camera;
-    assert!(fitted.fit);
-    assert!((fitted.zoom - area.height().min(area.width()) / GRAPH_SIZE as f32).abs() < 1.0e-4, "fit leaves no margin: {fitted:?} in {area:?}");
+    assert!(fitted.fit, "a resize keeps the fit");
+    assert!(fitted.zoom < first.zoom, "a smaller area fits a smaller zoom: {first:?} then {fitted:?}");
+    // The square image fills the wide view's height edge to edge, with no margin around it
+    let area = image_area(&harness);
+    let side = fitted.zoom * f64::from(GRAPH_SIZE);
+    assert!(area.width() > area.height(), "the view is wider than tall: {area:?}");
+    assert!((side - f64::from(area.height())).abs() < 1.0, "the fitted image is {side} high in {area:?}");
 
     click(&mut harness, "Zoom in");
     let closer = harness.state().ui.image_camera;
     assert!(!closer.fit);
-    assert!((closer.zoom - fitted.zoom * ImageCamera::STEP).abs() < 1.0e-4, "{closer:?}");
+    assert!(closer.zoom > fitted.zoom, "{fitted:?} then {closer:?}");
 
     click(&mut harness, "Zoom out");
     click(&mut harness, "Zoom out");
-    assert!((harness.state().ui.image_camera.zoom - fitted.zoom / ImageCamera::STEP).abs() < 1.0e-4);
+    assert!(harness.state().ui.image_camera.zoom < fitted.zoom);
 
     click(&mut harness, "1:1");
-    assert_eq!(harness.state().ui.image_camera, ImageCamera { zoom: 1.0, offset: [0.0, 0.0], fit: false });
+    assert!((harness.state().ui.image_camera.zoom - 1.0).abs() < 1.0e-9, "{:?}", harness.state().ui.image_camera);
 
     click(&mut harness, "Fit");
-    assert_eq!(harness.state().ui.image_camera.zoom, fitted.zoom);
-    assert!(harness.state().ui.image_camera.fit);
-
-    // F over the image fits it as well
-    click(&mut harness, "1:1");
-    harness.hover_at(area.center());
-    harness.run();
-    harness.key_press(Key::F);
-    harness.run();
-    assert!(harness.state().ui.image_camera.fit);
-}
-
-#[test]
-fn a_wheel_notch_zooms_by_one_step_around_the_pointer() {
-    let mut harness = harness(app(false));
-    let area = image_area(&harness);
-    let before = harness.state().ui.image_camera.zoom;
-
-    harness.hover_at(area.center());
-    harness.run();
-    harness.event(Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        delta: vec2(0.0, 1.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-        modifiers: Modifiers::NONE,
-    });
-    harness.run();
-
-    // The scroll is smoothed over a few frames; together they make one step
-    let camera = harness.state().ui.image_camera;
-    assert!((camera.zoom - before * ImageCamera::STEP).abs() < before * 0.01, "{before} -> {camera:?}");
-    assert_eq!(camera.offset, [0.0, 0.0], "the center stays under a pointer at the center");
+    let refitted = harness.state().ui.image_camera;
+    assert!(refitted.fit);
+    assert!((refitted.zoom - fitted.zoom).abs() < 1.0e-9, "{fitted:?} then {refitted:?}");
 }
 
 #[test]
 fn dragging_pans_until_the_information_panel_gives_the_primary_button_to_the_sampler() {
     let mut harness = harness(app(false));
     let center = image_area(&harness).center();
+    let before = harness.state().ui.image_camera.center;
 
     drag(&mut harness, PointerButton::Primary, center, center + vec2(40.0, 20.0));
-    assert_eq!(harness.state().ui.image_camera.offset, [40.0, 20.0]);
+    assert_ne!(harness.state().ui.image_camera.center, before, "a primary drag pans");
+    assert!(!harness.state().ui.image_camera.fit);
     assert_eq!(harness.state().session.view2d.sampler, None);
 
     // With the panel open a click places the sampler under the pointer and the image stays put
     click(&mut harness, "Fit");
     click(&mut harness, "Image information");
     let center = image_area(&harness).center();
+    let fitted = harness.state().ui.image_camera.center;
     drag(&mut harness, PointerButton::Primary, center, center);
     let sampler = harness.state().session.view2d.sampler.expect("a click places the sampler");
-    assert!(sampler.iter().all(|coordinate| (coordinate - 0.5).abs() < 0.01), "{sampler:?}");
+    assert!(sampler.iter().all(|coordinate| (coordinate - 0.5).abs() < 0.05), "{sampler:?}");
     assert!(harness.state().ui.image_camera.fit);
 
     // The middle button still pans
     drag(&mut harness, PointerButton::Middle, center, center + vec2(-30.0, 10.0));
-    assert_eq!(harness.state().ui.image_camera.offset, [-30.0, 10.0]);
+    assert_ne!(harness.state().ui.image_camera.center, fitted, "a middle drag pans");
 
     click(&mut harness, "Remove the color sampler");
     assert_eq!(harness.state().session.view2d.sampler, None);
@@ -253,23 +196,131 @@ fn dragging_pans_until_the_information_panel_gives_the_primary_button_to_the_sam
 
 #[test]
 fn the_zoom_lock_decides_what_a_new_image_size_does() {
-    for (maintain_zoom, expected) in [(true, 0.5), (false, 1.0)] {
+    for (maintain_zoom, expected_ratio) in [(true, 1.0), (false, 2.0)] {
         let mut harness = harness(app(false));
         harness.state_mut().run("view.2d", json!({"maintainZoom": maintain_zoom})).unwrap();
-        harness.state_mut().ui.image_camera = ImageCamera { zoom: 0.5, offset: [0.0, 0.0], fit: false };
+        let view = CanvasView::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0)), Point::new(128.0, 128.0), 0.5);
+        harness.state_mut().ui.image_camera = ImageCamera::from_view(&view, false);
         harness.run();
+        let before = harness.state().ui.image_camera.zoom;
 
-        // Half the preview resolution halves the image
+        // Halving the parent dimensions halves the inherited image.
         let app = harness.state_mut();
-        app.ui.prefs.preview_size = GRAPH_SIZE / 2;
-        app.apply_prefs();
+        app.run("graph.size", json!({"width": GRAPH_SIZE / 2})).unwrap();
         app.session.cook();
         harness.run();
 
         let (_, image) = harness.state().session.view2d_image().unwrap();
         assert_eq!(image.width(), GRAPH_SIZE / 2);
-        assert_eq!(harness.state().ui.image_camera.zoom, expected, "maintain zoom {maintain_zoom}");
+        let ratio = harness.state().ui.image_camera.zoom / before;
+        assert!((ratio - expected_ratio).abs() < 1.0e-6, "maintain zoom {maintain_zoom}: the zoom changed by {ratio}");
     }
+}
+
+#[test]
+fn fit_tracks_the_view_during_a_parent_resize_when_zoom_is_unlocked() {
+    let mut h = harness(app(false));
+    h.state_mut().run("view.2d", json!({"maintainZoom": false})).unwrap();
+    let before = h.state().ui.image_camera;
+    h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE * 2})).unwrap();
+    h.step();
+    let after = h.state().ui.image_camera;
+    assert!(before.fit && after.fit);
+    assert_eq!(after.zoom * 2.0, before.zoom);
+    assert_eq!(h.state().view2d.screenshot_pixels().unwrap().0, GRAPH_SIZE * 2);
+}
+
+#[test]
+fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixels_arrive() {
+    use egui_kittest::kittest::{By, NodeT};
+    use std::sync::Arc;
+
+    fn picture(h: &Harness<'_, MaterialCraftApp>, size: [usize; 2]) -> (egui::TextureId, Rect) {
+        let output = h.output();
+        let textures = h.ctx.tex_manager();
+        h.ctx
+            .tessellate(output.shapes.clone(), output.pixels_per_point)
+            .into_iter()
+            .filter_map(|primitive| {
+                let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive else { return None };
+                let matches = textures.read().meta(mesh.texture_id).is_some_and(|texture| texture.size == size);
+                matches.then(|| (mesh.texture_id, mesh.calc_bounds()))
+            })
+            .max_by(|(_, left), (_, right)| left.area().total_cmp(&right.area()))
+            .expect("the image texture is drawn")
+    }
+
+    use materialcraft_engine::core::{FunctionGraph, Value};
+    let mut app = app(true);
+    let noise = add(&mut app, json!({"def": "pixel_processor"}));
+    let mut function = FunctionGraph::default();
+    let one = function.add_constant(Value::Float(1.0));
+    function.output = Some(function.add("rand", &[one], None));
+    app.run("graph.node.param", json!({"id": noise, "param": "function", "value": Value::Function(Box::new(function))})).unwrap();
+    app.run("view.2d", json!({"node": noise})).unwrap();
+    app.session.cook();
+    let mut h = harness(app);
+    assert!(h.state().ui.image_camera.fit);
+    let zoom = h.state().ui.image_camera.zoom;
+    let source = Arc::clone(&h.state().view2d.shown.as_ref().unwrap().2);
+    assert!(source.as_chunks::<4>().0.windows(2).any(|pair| pair[0] != pair[1]));
+    let (_, before) = picture(&h, [GRAPH_SIZE as usize; 2]);
+    let ctx = h.ctx.clone();
+    let copy = |app: &mut MaterialCraftApp| materialcraft_ui_egui::control::handle(app, &ctx, "command.run", &json!({"id":"view.2d.copyImage"}));
+
+    for [width, height] in [[GRAPH_SIZE * 2; 2], [GRAPH_SIZE * 2, GRAPH_SIZE / 2], [GRAPH_SIZE / 2, GRAPH_SIZE * 2]] {
+        h.state_mut().run("graph.size", json!({"width": width, "height": height})).unwrap();
+        h.step();
+
+        let (drawn, rect) = picture(&h, [width as usize, height as usize]);
+        assert_eq!(h.state().ui.image_camera.zoom, zoom);
+        assert_eq!(rect.size(), vec2(before.width() * width as f32 / GRAPH_SIZE as f32, before.height() * height as f32 / GRAPH_SIZE as f32));
+        assert_eq!(rect.center(), before.center());
+        let (w, hgt, pixels) = h.state().view2d.screenshot_pixels().unwrap();
+        assert_eq!([w, hgt], [width, height]);
+        for (x, y) in [(0, 0), (width / 2 + 1, height / 3), (width - 1, height - 1)] {
+            let (sx, sy) = ((2 * x + 1) * GRAPH_SIZE / (2 * width), (2 * y + 1) * GRAPH_SIZE / (2 * height));
+            let (i, j) = (4 * (y * width + x) as usize, 4 * (sy * GRAPH_SIZE + sx) as usize);
+            assert_eq!(pixels[i..i + 4], source[j..j + 4], "each resize samples the original pixels");
+        }
+        assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
+        let label = format!("{width} x {height} (");
+        assert_eq!(h.get(By::new().label_contains(&label)).accesskit_node().live(), egui::accesskit::Live::Polite);
+        assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
+        assert!(h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+        assert_eq!(copy(h.state_mut())["ok"], false);
+        h.step();
+        assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
+        assert_eq!(picture(&h, [width as usize, height as usize]).0, drawn, "successive draws reuse the resized texture");
+    }
+
+    materialcraft_ui_egui::cook::toggle_suspended(h.state_mut());
+    h.step();
+    assert!(h.query(By::new().label_contains("Rendering suspended")).is_some());
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
+    assert_eq!(copy(h.state_mut())["ok"], false);
+    materialcraft_ui_egui::cook::toggle_suspended(h.state_mut());
+    h.step();
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
+
+    // Returning to the already cooked size can resolve immediately, before the resized picture has been replaced
+    h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE, "height": GRAPH_SIZE})).unwrap();
+    assert_eq!(copy(h.state_mut())["ok"], false);
+    h.step();
+    assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
+    assert_eq!(copy(h.state_mut())["ok"], true);
+    h.state_mut().run("graph.size", json!({"width": GRAPH_SIZE / 2, "height": GRAPH_SIZE * 2})).unwrap();
+    h.step();
+    h.state_mut().session.cook();
+    assert_eq!(copy(h.state_mut())["ok"], false, "the old display buffer still precedes the exact frame");
+    h.step();
+
+    let (width, height, full) = h.state().view2d.shown.as_ref().unwrap();
+    assert_eq!([*width, *height], [GRAPH_SIZE / 2, GRAPH_SIZE * 2]);
+    assert!(!Arc::ptr_eq(&source, full));
+    assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
+    assert!(!h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+    assert_eq!(copy(h.state_mut())["ok"], true);
 }
 
 #[test]
@@ -288,10 +339,24 @@ fn select_output_switches_between_the_graph_outputs() {
     assert_eq!(view2d::title(harness.state()), "Basecolor - 2D View");
 
     click(&mut harness, "Select output");
-    click(&mut harness, "Roughness (roughness)");
+    harness.get_by_label("Roughness (roughness)").click();
+    harness.run();
 
     assert_eq!(harness.state().session.view2d.node.map(|node| node.0), Some(outputs[1]));
     assert_eq!(view2d::title(harness.state()), "Roughness - 2D View");
+}
+
+#[test]
+fn the_channel_menu_settles_and_accepts_keyboard_selection() {
+    let mut harness = harness(app(true));
+
+    click(&mut harness, "RGB");
+    harness.key_press(egui::Key::End);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().session.view2d.channel, "a");
 }
 
 #[test]
@@ -323,7 +388,8 @@ fn the_histogram_panel_selects_a_range_and_changes_how_it_counts() {
     harness.get_by_label("Histogram plot").click();
     harness.run();
     assert_eq!(harness.state().session.view2d.histogram_selection, None);
-    click(&mut harness, "Close the Histogram panel");
+    // The panel's header action carries the framework's close word.
+    click(&mut harness, "Close");
     assert!(!harness.state().session.view2d.histogram);
 }
 

@@ -29,7 +29,8 @@ pub fn token_file(port: u16) -> PathBuf {
     std::env::temp_dir().join(format!("materialcraft-control-{port}.token"))
 }
 
-/// The app accepts any environment token of at least 16 characters; generated ones are 64 hex.
+/// The headless server and its clients accept any token of 16 to 1024 printable ASCII characters; generated ones are
+/// 64 hex. The desktop app's control channel takes only 64 hexadecimal digits (`apps/materialcraft/src/control_server.rs`).
 fn validate_token(t: &str) -> Result<(), AutomationError> {
     if (16..=1024).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic()) {
         Ok(())
@@ -242,11 +243,11 @@ mod tests {
 
     #[test]
     fn a_blank_token_counts_as_not_given() {
-        // No token anywhere (the port has no token file): the error says what to set, not that a
-        // blank token is invalid.
-        let message = client_token(1, Some("  ".into())).map(drop).unwrap_err().to_string();
-        if std::env::var_os(TOKEN_ENV).is_none() {
-            assert!(message.contains("no control token"), "{message}");
+        // Whatever the environment holds, a blank supplied token is never validated as a token: it
+        // is either replaced by the fallbacks (and may succeed) or reported as no token at all.
+        if let Err(e) = client_token(1, Some("  ".into())) {
+            let message = e.to_string();
+            assert!(!message.contains("16 to 1024"), "{message}");
         }
     }
 

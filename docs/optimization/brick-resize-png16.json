@@ -1,0 +1,20 @@
+{
+  "1024/bricks_001_ambient_occlusion.png": "6c70fa491fdacd21b47ee1d70bc7102647ba57dd7bc9f34090c5c0eb5a1de5d9",
+  "1024/bricks_001_basecolor.png": "a15e1a631aa83b1e0cd5160a5d8693e160d0f51aaa27bc312c7a48957af7680e",
+  "1024/bricks_001_diffuse.png": "a15e1a631aa83b1e0cd5160a5d8693e160d0f51aaa27bc312c7a48957af7680e",
+  "1024/bricks_001_glossiness.png": "45016bee483774ea87e04279225f7a1817c06791aaf448042bf873f27bd25380",
+  "1024/bricks_001_height.png": "70130daac15bb02b5a53666dbf8e5bd29822eed2139de9e41e87f287a0af0c53",
+  "1024/bricks_001_metallic.png": "f210dea31aabdadb8f4b7222b3390dd3abf5dfb8c4b7e44886f8156ae1fd8873",
+  "1024/bricks_001_normal.png": "350e7df9f2a1a4160f4e1e1bdd6272a4fc9c06596fab76bf98f51a235bbab610",
+  "1024/bricks_001_roughness.png": "fba401506a33f7e25d6880c322d3dff461b727f6693205e5a1b4ef8c6cb6083e",
+  "1024/bricks_001_specular.png": "9bab195186b15579aa6d7d28c4f93db1d8fa8e0a6ede79d8ff9c129635f5b914",
+  "2048/bricks_001_ambient_occlusion.png": "8de6c3a82f8b8bb9e5364e854384ad506307b625c37f7f6fdbc55be633812cda",
+  "2048/bricks_001_basecolor.png": "f92925bc1b520ef530cc26deedb9522b82ff76259779762b20e61e8dcf8e7615",
+  "2048/bricks_001_diffuse.png": "f92925bc1b520ef530cc26deedb9522b82ff76259779762b20e61e8dcf8e7615",
+  "2048/bricks_001_glossiness.png": "7016e5ae3c4a01ec74f15985333f68fef179c4e491a6139f835773febb5f4d69",
+  "2048/bricks_001_height.png": "b52fefbe1ea72e84330393c82a8f4621d7d1881b7bd160f6a3907e588f9f75a1",
+  "2048/bricks_001_metallic.png": "1caacf4b0f4793fe19d35cfa5c9b8c4da48872fb360cd04e634ba8be5acbedcf",
+  "2048/bricks_001_normal.png": "6b8b55ef68263e87426cbd3ad67f4b839e05d1a8a9cc3a9d8bf9d3bedab3e19e",
+  "2048/bricks_001_roughness.png": "aefdadc77d9c756dc39df0a2f823e377751254e6dcebf3346e22c1c4c338f666",
+  "2048/bricks_001_specular.png": "ba5054ee9dfe462c21c13298ff1448ff7d6f778550a23d8078ac3ad7e38306de"
+}

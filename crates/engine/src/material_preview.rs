@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
+use std::sync::{Arc, PoisonError, Weak};
 
 use craft_texture::Image;
-use materialcraft_core::{MaterialChannel, Package};
+use materialcraft_core::{GraphData, MaterialChannel, Package};
+use materialcraft_eval::NodeOutput;
 use serde::{Deserialize, Serialize};
 
 use crate::{MaterialSource, Session};
@@ -12,6 +14,19 @@ use crate::{MaterialSource, Session};
 pub struct MaterialPreview {
     pub graph: Option<usize>,
     pub channels: BTreeMap<MaterialChannel, MaterialSource>,
+}
+
+struct Binding {
+    channel: MaterialChannel,
+    source: MaterialSource,
+    port: Option<usize>,
+}
+
+/// Only the graph topology and assignments determine ports. Images and their cook keys are read live.
+pub(crate) struct MaterialBindings {
+    preview: MaterialPreview,
+    graphs: Vec<Weak<GraphData>>,
+    bindings: Arc<[Binding]>,
 }
 
 impl MaterialPreview {
@@ -56,6 +71,33 @@ impl MaterialPreview {
 const MESH_SIZE: f32 = 100.0;
 
 impl Session {
+    fn material_bindings(&self) -> Arc<[Binding]> {
+        let mut held = self.material_bindings.lock().unwrap_or_else(PoisonError::into_inner);
+        let graphs = &self.pkg.graphs;
+        if let Some(old) = held.as_ref()
+            && old.preview == self.material_preview
+            && old.graphs.len() == graphs.len()
+            && old.graphs.iter().zip(graphs).all(|(snapshot, graph)| std::ptr::eq(snapshot.as_ptr(), &**graph))
+        {
+            return Arc::clone(&old.bindings);
+        }
+        let bindings: Arc<[_]> = self
+            .material_preview
+            .sources(&self.pkg)
+            .into_iter()
+            .map(|(channel, source)| {
+                let port = source.port_index(&self.pkg);
+                Binding { channel, source, port }
+            })
+            .collect();
+        *held = Some(MaterialBindings {
+            preview: self.material_preview.clone(),
+            graphs: graphs.iter().map(|graph| graph.weak_snapshot()).collect(),
+            bindings: Arc::clone(&bindings),
+        });
+        bindings
+    }
+
     /// The 3D view as it renders. With `physical_size` on, the material is sized by the physical
     /// size of the graph it comes from: a graph a meter wide covers the mesh once, one half a
     /// meter wide twice
@@ -81,17 +123,41 @@ impl Session {
         if self.view_outputs_on_open && self.graph().is_ok_and(|graph| graph.function.is_none()) {
             self.material_preview = MaterialPreview::for_graph(&self.pkg, self.graph);
         }
+        self.select_cooked_graph();
+    }
+
+    /// Node identifiers are local to a graph. Only a preview published for this graph can fill its editor.
+    pub(crate) fn select_cooked_graph(&mut self) {
+        if self.cooked_graph == Some(self.graph) {
+            return;
+        }
+        let selected = self.material_cooked.remove(&self.graph);
+        let keep = self.material_preview.graphs();
+        self.material_cooked.retain(|graph, _| keep.contains(graph));
+        let old = std::mem::take(&mut self.cooked);
+        if let Some(graph) = self.cooked_graph.take().filter(|graph| keep.contains(graph)) {
+            self.material_cooked.insert(graph, old);
+        }
+        if let Some(cooked) = selected {
+            self.cooked = cooked;
+            self.cooked_graph = Some(self.graph);
+        }
     }
 
     pub(crate) fn clear_preview_results(&mut self) {
+        self.cooked = Default::default();
         self.cooked_graph = None;
         self.material_cooked.clear();
     }
 
     pub fn material_image(&self, source: &MaterialSource) -> Option<&Image> {
+        self.material_output(source)?.as_image()
+    }
+
+    fn material_output(&self, source: &MaterialSource) -> Option<&NodeOutput> {
         let port = source.port_index(&self.pkg)?;
         let cooked = self.preview_cooked(source.graph)?;
-        cooked.image(source.node, port)
+        cooked.nodes.get(&source.node)?.outputs.get(port)
     }
 
     fn preview_cooked(&self, graph: usize) -> Option<&materialcraft_eval::Cooked> {
@@ -100,22 +166,52 @@ impl Session {
 
     /// Assigned image channels, including sources outside the open graph
     pub fn material_maps(&self) -> Vec<(&'static str, &Image)> {
-        self.material_preview.sources(&self.pkg).into_iter().filter_map(|(channel, source)| Some((channel.id(), self.material_image(&source)?))).collect()
+        self.material_bindings()
+            .iter()
+            .filter_map(|binding| {
+                let cooked = self.preview_cooked(binding.source.graph)?;
+                Some((binding.channel.id(), cooked.image(binding.source.node, binding.port?)?))
+            })
+            .collect()
+    }
+
+    /// Assigned image channels without downloading any device-backed pixels
+    pub fn material_outputs(&self) -> Vec<(&'static str, &NodeOutput)> {
+        self.material_bindings()
+            .iter()
+            .filter_map(|binding| {
+                let cooked = self.preview_cooked(binding.source.graph)?;
+                let output = cooked.nodes.get(&binding.source.node)?.outputs.get(binding.port?)?;
+                output.image_info()?;
+                Some((binding.channel.id(), output))
+            })
+            .collect()
     }
 
     /// A source's identity, selected port and cooked content
     pub fn material_source_key(&self, source: &MaterialSource) -> u64 {
+        self.source_key_at(source, source.port_index(&self.pkg))
+    }
+
+    fn source_key_at(&self, source: &MaterialSource, port: Option<usize>) -> u64 {
         let result = self.preview_cooked(source.graph).and_then(|cooked| cooked.nodes.get(&source.node));
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        (source, source.port_index(&self.pkg), result.map(|result| result.key)).hash(&mut hash);
+        (source, port, result.map(|result| result.key)).hash(&mut hash);
         hash.finish()
+    }
+
+    /// The current source and cook key for one assignment, as used for displacement.
+    pub fn material_channel_key(&self, channel: MaterialChannel) -> Option<u64> {
+        let bindings = self.material_bindings();
+        let binding = bindings.iter().find(|binding| binding.channel == channel)?;
+        Some(self.source_key_at(&binding.source, binding.port))
     }
 
     /// Assignment and cooked content both invalidate the rendered preview
     pub fn material_key(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        for (channel, source) in self.material_preview.sources(&self.pkg) {
-            (channel, self.material_source_key(&source)).hash(&mut hash);
+        for binding in self.material_bindings().iter() {
+            (binding.channel, self.source_key_at(&binding.source, binding.port)).hash(&mut hash);
         }
         hash.finish()
     }

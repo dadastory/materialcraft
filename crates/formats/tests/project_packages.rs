@@ -69,7 +69,10 @@ fn archive_is_only_native_xml_and_original_resources() {
     let archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
 
     assert_eq!(archive.len(), 4);
-    assert!(archive.file_names().all(|name| name == "package.sbs" || name.starts_with("resources/")));
+    assert!(archive.file_names().all(|name| {
+        let name = name.unwrap();
+        name == "package.sbs" || name.starts_with("resources/")
+    }));
 
     let read = project::read(&bytes, "moved.mcraft").unwrap();
 
@@ -145,6 +148,22 @@ fn rejects_symlinks() {
     writer.add_symlink("resources/link", "/outside", zip::write::SimpleFileOptions::default()).unwrap();
 
     assert!(project::read(&writer.finish().unwrap().into_inner(), "bad.mcraft").is_err());
+}
+
+#[test]
+fn catalog_keeps_root_package_references_for_single_document_archives() {
+    let xml = br#"<package><dependencies><dependency><filename v="package.sbs"/><uid v="2"/></dependency></dependencies>
+    <content><graph><identifier v="Source"/></graph><graph><identifier v="Consumer"/><compNodes>
+    <compNode><uid v="1"/><compImplementation><compInstance><path v="pkg:///Source?dependency=2"/></compInstance></compImplementation></compNode>
+    </compNodes></graph></content></package>"#;
+    let archive = project::unpack(&zip(&[("package.sbs", xml)])).unwrap();
+    let document = materialcraft_formats::sbs::SbsDocument::parse(archive.xml().unwrap()).unwrap();
+
+    let read = project::read_files(&archive, "sbs://example.sbs", Some(&document), &|_| None).unwrap();
+
+    let instance = read.pkg.graph_by_name("Consumer").unwrap().1.instances().next().unwrap();
+    let source = read.pkg.dependencies.get(&instance.package).expect("the catalog must retain the referenced root");
+    assert!(source.graph_by_name(&instance.graph).is_some());
 }
 
 #[test]

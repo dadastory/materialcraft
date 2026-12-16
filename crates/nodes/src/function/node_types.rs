@@ -4,10 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{catalog, inferred_type::inferred_type};
 
 pub fn node_types(graph: &FunctionGraph) -> Result<BTreeMap<u32, u32>, String> {
-    if graph.nodes.len() > 4096 {
-        return Err("function exceeds the 4096-node limit".into());
-    }
-
     let nodes: BTreeMap<_, _> = graph.nodes.iter().map(|node| (node.id, node)).collect();
     if nodes.len() != graph.nodes.len() {
         return Err("duplicate function node ids".into());

@@ -11,9 +11,23 @@ use serde_json::{Value, json};
 
 use crate::budgets::{MAX_PNG_SIDE, check_png, fit_png, json_text};
 use crate::headless::batch_reply;
+use crate::live::{Live, LiveConfig, Target};
 use crate::security::MAX_BATCH_STEPS;
 use crate::workspace::authorize_command;
 use crate::{AutomationError, BridgeClient, Headless, bad};
+
+/// Where one tool call runs, found once per call ([`MaterialCraftMcp::on`]). A call made of several
+/// requests (a batch) keeps it, so a live session that finds the app gone halfway doesn't finish the
+/// call in another session.
+#[derive(Clone)]
+enum On {
+    /// An in-process session; `folders` is its `agent_folders` answer.
+    Session(Arc<Mutex<Headless>>, Option<Value>),
+    /// An app started with `--control`: path tools are refused here, the app has no folders.
+    Bridge(Arc<BridgeClient>),
+    /// The open window's agent server: the window holds requests to the agent folders itself.
+    Window(Arc<BridgeClient>),
+}
 
 #[derive(Clone)]
 pub struct MaterialCraftMcp {
@@ -39,10 +53,11 @@ fn to_result(r: Result<Value, AutomationError>) -> Result<CallToolResult, McpErr
     })
 }
 
-/// A `{width, height, png: base64}` reply (render or app screenshot) as image content
+/// An image reply `{base64, mime, width, height}` (render, view or window screenshot; a window screenshot also
+/// carries `pixels_per_point`), whose `base64` is a PNG, as image content.
 fn image_result(r: Result<Value, AutomationError>, note: &str, refit: bool) -> Result<CallToolResult, McpError> {
     let png = r.and_then(|v| {
-        let b64 = v.get("png").and_then(Value::as_str).ok_or_else(|| AutomationError::Other("the reply has no PNG".into()))?;
+        let b64 = v.get("base64").and_then(Value::as_str).ok_or_else(|| AutomationError::Other("the reply has no PNG".into()))?;
         if !refit {
             check_png(b64.len() / 4 * 3)?;
             return Ok(b64.to_string());
@@ -69,6 +84,12 @@ impl MaterialCraftMcp {
         Self::with_backend(Backend::Bridge(Arc::new(client)))
     }
 
+    /// Plain `mcp` with the suite's `AI-MCP` flag: the open window while agents may use it,
+    /// otherwise headless ([`crate::live`]).
+    pub fn live(config: LiveConfig) -> Self {
+        Self::with_backend(Backend::Live(Arc::new(Live::new(config))))
+    }
+
     pub fn with_backend(backend: Backend) -> Self {
         MaterialCraftMcp { backend: Arc::new(backend), tool_router: Self::tool_router() }
     }
@@ -80,21 +101,43 @@ impl MaterialCraftMcp {
         Ok(())
     }
 
-    fn is_bridge(&self) -> bool {
-        matches!(*self.backend, Backend::Bridge(_))
+    /// Where the next call runs. A live session looks for the app first (or applies the closed-app
+    /// choice); its error tells the agent what to do.
+    async fn on(&self) -> Result<On, AutomationError> {
+        match &*self.backend {
+            Backend::Headless(h) => Ok(On::Session(h.clone(), None)),
+            Backend::Bridge(b) => Ok(On::Bridge(b.clone())),
+            Backend::Live(live) => match live.resolve().await.map_err(AutomationError::Other)? {
+                Target::Window(b) => Ok(On::Window(b)),
+                Target::Headless(h) => Ok(On::Session(h.session.clone(), Some(h.folders.clone()))),
+            },
+        }
     }
 
     /// One control-channel method on the backend
     async fn call(&self, method: &str, p: Value) -> Result<Value, AutomationError> {
-        match &*self.backend {
-            Backend::Headless(h) => {
+        let on = self.on().await?;
+        self.call_on(&on, method, p).await
+    }
+
+    /// One control-channel method where `on` says
+    async fn call_on(&self, on: &On, method: &str, p: Value) -> Result<Value, AutomationError> {
+        match on {
+            On::Session(h, _) => {
                 let (h, m) = (h.clone(), method.to_string());
                 // Edits run on snapshots (`Session::edit`), so a panicking command leaves the session consistent: keep serving after a poisoned lock
                 tokio::task::spawn_blocking(move || h.lock().unwrap_or_else(PoisonError::into_inner).handle(&m, &p))
                     .await
                     .unwrap_or_else(|_| Err(AutomationError::Other(format!("internal error in `{method}`"))))
             }
-            Backend::Bridge(b) => match method {
+            // The window refuses host paths and opens and saves files in the agent folders itself.
+            On::Window(b) => match method {
+                "command.batch" | "render" => {
+                    Err(bad(format!("`{method}` runs without a window; in the open window use command_run, view_screenshot and ui_screenshot")))
+                }
+                _ => b.call(method, p).await,
+            },
+            On::Bridge(b) => match method {
                 "command.run" => {
                     let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
                     authorize_command(id, p.get("params").unwrap_or(&Value::Null))?;
@@ -114,12 +157,38 @@ impl MaterialCraftMcp {
     }
 
     async fn bridge_only(&self, method: &str, p: Value) -> Result<Value, AutomationError> {
-        if self.is_bridge() {
-            self.call(method, p).await
-        } else {
-            Err(bad(format!(
-                "`{method}` needs the running app: start `materialcraft --control <port>` and run `materialcraft-cli mcp --bridge <port>` (headless renders: view_render)"
-            )))
+        match self.on().await? {
+            on @ (On::Bridge(_) | On::Window(_)) => self.call_on(&on, method, p).await,
+            On::Session(..) => Err(bad(self.no_window(method))),
+        }
+    }
+
+    /// Why a tool that needs the open window has none in this session.
+    fn no_window(&self, method: &str) -> String {
+        match &*self.backend {
+            Backend::Live(_) => format!(
+                "`{method}` needs the open MaterialCraft window, and this MCP session works without one: the ArtCraft Launcher's AI agents \
+                 switch doesn't let agents use MaterialCraft, or MaterialCraft was closed and Edit › Preferences › AI Agents › When \
+                 MaterialCraft Is Closed is set to work without a window (or `--when-closed headless`). The session stays without a window; \
+                 start a new MCP session once MaterialCraft is open (headless renders: view_render)"
+            ),
+            _ => format!(
+                "`{method}` needs the open MaterialCraft window: turn on ArtCraft Launcher › Settings › AI agents for MaterialCraft and run \
+                 plain `materialcraft-cli mcp` (without --headless; headless renders: view_render)"
+            ),
+        }
+    }
+
+    /// `agent_folders`: the folders this session opens and saves files in.
+    async fn folders(&self) -> Result<Value, AutomationError> {
+        match self.on().await? {
+            On::Window(b) => b.call(crate::agents::FOLDERS_METHOD, json!({})).await,
+            On::Session(_, Some(folders)) => Ok(folders),
+            On::Session(_, None) | On::Bridge(_) => Ok(json!({
+                "read_folder": null,
+                "write_folder": null,
+                "note": "This session has no agent folders: its file tools use the folders it was started with (--automation-read-root, --automation-write-root), or none.",
+            })),
         }
     }
 }
@@ -151,11 +220,15 @@ impl MaterialCraftMcp {
         if p.steps.len() > MAX_BATCH_STEPS {
             return Ok(fail(format!("at most {MAX_BATCH_STEPS} steps per batch")));
         }
-        let reply = if self.is_bridge() {
+        let on = match self.on().await {
+            Ok(on) => on,
+            Err(e) => return Ok(fail(e)),
+        };
+        let reply = if !matches!(on, On::Session(..)) {
             let mut results = Vec::new();
             let mut failed = None;
             for (i, s) in p.steps.iter().enumerate() {
-                match self.call("command.run", params(s)).await {
+                match self.call_on(&on, "command.run", params(s)).await {
                     Ok(v) => results.push(v),
                     Err(e) => {
                         failed = Some((i, s.id.as_str(), e.to_string()));
@@ -165,7 +238,7 @@ impl MaterialCraftMcp {
             }
             batch_reply(results, failed)
         } else {
-            match self.call("command.batch", params(&p)).await {
+            match self.call_on(&on, "command.batch", params(&p)).await {
                 Ok(v) => v,
                 Err(e) => return Ok(fail(e)),
             }
@@ -200,14 +273,14 @@ impl MaterialCraftMcp {
     }
 
     #[tool(
-        description = "Open an .sbs or .mcraft package (path relative to the read root). Returns the session; `package.warnings` lists unsupported content (missing nodes are kept as placeholders)."
+        description = "Open an .sbs or .mcraft package (path relative to the read root; in the open window, to the agent read folder that agent_folders names). Returns the session; `package.warnings` lists unsupported content (missing nodes are kept as placeholders)."
     )]
     async fn package_open(&self, Parameters(p): Parameters<PathParams>) -> Result<CallToolResult, McpError> {
         to_result(self.call("package.open", params(&p)).await)
     }
 
     #[tool(
-        description = "Save the package (path relative to the write root; omit to save to its own file). Writes .sbs XML with adjacent resources/ or a self-contained .mcraft ZIP. In bridge mode, saving without a path runs File > Save and returns an error while a dialog or prompt blocks it."
+        description = "Save the package (path relative to the write root; omit to save to its own file). Writes .sbs XML with adjacent resources/ or a self-contained .mcraft ZIP. In the open window, paths are relative to the agent write folder (agent_folders), and saving without a path saves the package's own file only when it is in that folder. With the deprecated bridge, saving without a path runs File > Save and returns an error while a dialog or prompt blocks it."
     )]
     async fn package_save(&self, Parameters(p): Parameters<SaveParams>) -> Result<CallToolResult, McpError> {
         to_result(self.call("package.save", params(&p)).await)
@@ -233,38 +306,46 @@ impl MaterialCraftMcp {
     }
 
     #[tool(description = "Headless: render the material on the 3D view's scene, or a node's output (view 2d), as a PNG up to \
-        2048 px a side. In bridge mode use view_screenshot.")]
+        2048 px a side. In the open window use view_screenshot.")]
     async fn view_render(&self, Parameters(p): Parameters<RenderParams>) -> Result<CallToolResult, McpError> {
         let note = format!("render {}", params(&p));
         image_result(self.call("render", params(&p)).await, &note, false)
     }
 
-    #[tool(description = "Bridge mode: PNG of the live app's 3D or 2D view.")]
+    #[tool(description = "Open window (or bridge): PNG of the live app's 3D or 2D view.")]
     async fn view_screenshot(&self, Parameters(p): Parameters<ScreenshotParams>) -> Result<CallToolResult, McpError> {
         image_result(self.bridge_only("view.screenshot", params(&p)).await, "screenshot of an app view", true)
     }
 
-    #[tool(description = "Bridge mode: PNG of the whole app window (downscaled to 2048 px a side at most).")]
+    #[tool(description = "Open window (or bridge): PNG of the whole app window (downscaled to 2048 px a side at most).")]
     async fn ui_screenshot(&self) -> Result<CallToolResult, McpError> {
         image_result(self.bridge_only("ui.screenshot", json!({})).await, "screenshot of the app window", true)
     }
 
-    #[tool(description = "Bridge mode: the app's UI state (panels, windows, graph view camera, node rectangles on screen, toasts).")]
+    #[tool(description = "Open window (or bridge): the app's UI state (panels, windows, graph view camera, node rectangles on screen, toasts).")]
     async fn ui_inspect(&self) -> Result<CallToolResult, McpError> {
         to_result(self.bridge_only("ui.inspect", json!({})).await)
     }
 
     #[tool(
-        description = "Bridge mode: activate a menu item by id like a click (may open a window); returns an error while a dialog or prompt blocks it. ui.menu.list lists ids and which are enabled."
+        description = "Open window (or bridge): activate a menu item by id like a click (may open a window); returns an error while a dialog or prompt blocks it. ui.menu.list lists ids and which are enabled."
     )]
     async fn ui_menu_invoke(&self, Parameters(p): Parameters<MenuParams>) -> Result<CallToolResult, McpError> {
         to_result(self.bridge_only("ui.menu.invoke", params(&p)).await)
     }
 
-    #[tool(description = "Bridge mode: synthesize mouse, keyboard and text input in the app window (clicks, drags between \
+    #[tool(description = "Open window (or bridge): synthesize mouse, keyboard and text input in the app window (clicks, drags between \
         node ports, scrolling, shortcuts, typing). Positions are window points (see ui_inspect for node rectangles).")]
     async fn ui_input(&self, Parameters(p): Parameters<InputParams>) -> Result<CallToolResult, McpError> {
         to_result(self.bridge_only("ui.input", params(&p)).await)
+    }
+
+    #[tool(description = "Where MaterialCraft opens and saves files for agents. Put files MaterialCraft should open in read_folder \
+        (or a folder below it) and find what it saves in write_folder; the file tools take forward-slash paths relative to them. \
+        Both are usually MaterialCraft's agent folder in Documents/ArtCraft/Agents; the person may have set others in Edit > \
+        Preferences > AI Agents. null means there is no such folder now. `confined` says that MaterialCraft refuses paths outside them.")]
+    async fn agent_folders(&self) -> Result<CallToolResult, McpError> {
+        to_result(self.folders().await)
     }
 }
 
@@ -275,9 +356,15 @@ impl MaterialCraftMcp {
         (usages baseColor, normal, roughness, metallic, height, ambientOcclusion) make a PBR material. Start with graph_new \
         (templates: empty, pbr, atomics) or package_open, browse nodes with library_list, build with node_add / node_connect \
         / node_param (or command_run/command_batch for anything else: command_list), check your work with session_inspect and \
-        view_render (3d, or 2d for one node), then package_save, outputs_export or material_export. Undo: command_run edit.undo."
+        view_render (3d, or 2d for one node), then package_save, outputs_export or material_export. Undo: command_run edit.undo. \
+        `agent_folders` tells where to put files for MaterialCraft and where it saves; with the open app the `ui_*` and \
+        `view_screenshot` tools show its window."
 )]
 impl ServerHandler for MaterialCraftMcp {}
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod live_tests;
 
 #[cfg(test)]
 mod tests {

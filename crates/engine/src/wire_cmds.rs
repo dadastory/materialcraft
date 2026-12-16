@@ -41,22 +41,18 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// Most wires one command takes (a graph has far fewer inputs in practice).
-const MAX_WIRES: usize = 4096;
-
 /// The wires named by `wires: [{to, toPort}, ...]`, each existing and named once.
 fn wires_param(s: &Session, id: &str, p: &J) -> Result<Vec<Connection>> {
     let list = p.get("wires").and_then(J::as_array).ok_or_else(|| bad(id, "`wires` is a list of {to, toPort}"))?;
-    if list.len() > MAX_WIRES {
-        return Err(bad(id, format!("at most {MAX_WIRES} wires")));
-    }
-    let g = s.graph()?;
+    let graph = s.graph()?;
+    let incoming: std::collections::BTreeMap<_, _> = graph.connections.iter().map(|c| ((c.to, c.to_port.as_str()), c)).collect();
+    let mut seen = std::collections::BTreeSet::new();
     let mut out: Vec<Connection> = Vec::with_capacity(list.len());
     for w in list {
         let to = w.get("to").and_then(J::as_u64).map(NodeId).ok_or_else(|| bad(id, "each wire needs `to`"))?;
         let port = w.get("toPort").and_then(J::as_str).ok_or_else(|| bad(id, "each wire needs `toPort`"))?;
-        let c = g.input_of(to, port).ok_or_else(|| bad(id, format!("no wire feeds `{port}` of node {}", to.0)))?;
-        if out.iter().any(|o| o.to == c.to && o.to_port == c.to_port) {
+        let c = incoming.get(&(to, port)).copied().ok_or_else(|| bad(id, format!("no wire feeds `{port}` of node {}", to.0)))?;
+        if !seen.insert((to, port)) {
             return Err(bad(id, format!("the wire into `{port}` of node {} is listed twice", to.0)));
         }
         out.push(c.clone());
@@ -64,7 +60,7 @@ fn wires_param(s: &Session, id: &str, p: &J) -> Result<Vec<Connection>> {
     Ok(out)
 }
 
-fn delete(s: &mut Session, p: &J) -> Result<J> {
+pub(crate) fn delete(s: &mut Session, p: &J) -> Result<J> {
     if let Some(result) = crate::embedded_wire_commands::execute(s, "graph.wire.delete", p, false) {
         return result;
     }
@@ -75,9 +71,8 @@ fn delete(s: &mut Session, p: &J) -> Result<J> {
     }
     s.edit("Delete links", |s| {
         let g = s.graph_mut()?;
-        for c in &wires {
-            g.disconnect(c.to, &c.to_port);
-        }
+        let removed: std::collections::BTreeSet<_> = wires.iter().map(|c| (c.to, c.to_port.as_str())).collect();
+        g.connections.retain(|c| !removed.contains(&(c.to, c.to_port.as_str())));
         Ok(json!({"deleted": wires.len()}))
     })
 }
@@ -123,7 +118,7 @@ fn insert_dot(s: &mut Session, p: &J) -> Result<J> {
         }
     };
     // Hostile but finite coordinates stay within a sane canvas.
-    let at = crate::graph_grid::snap_position(at, crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
+    let at = crate::graph_grid::snap_position(at, s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false)));
     s.edit("Insert reroute dot", |s| {
         let id = s.graph_mut()?.add_node("dot", at);
         let input = s.input_ports(id).into_iter().next().ok_or_else(|| bad(ID, "the dot has no input"))?;

@@ -23,6 +23,10 @@ fn limits() -> Limits {
     Limits { max_vertices: MAX_VERTICES, max_triangles: MAX_TRIANGLES, ..Limits::default() }
 }
 
+fn preview_limits() -> Limits {
+    Limits { max_morph_targets: 0, ..limits() }
+}
+
 fn check_vertex_bound(current: usize, added: usize) -> Result<()> {
     if current.checked_add(added).is_none_or(|total| total > MAX_VERTICES) {
         return Err(bad("the mesh is too large"));
@@ -90,7 +94,9 @@ pub fn obj_text(mesh: &Mesh) -> Result<String> {
 /// Parse a mesh file by extension.
 pub fn load_mesh(name: &str, bytes: &[u8]) -> Result<Mesh> {
     let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    let limits = limits();
+    // The 3D view uses only the undeformed base mesh. Ask the shared glTF reader to skip
+    // morph offsets before decoding them; it keeps the base geometry when targets exceed zero.
+    let limits = preview_limits();
 
     // The view has no source folder for external file references
     let scene = match extension.as_str() {
@@ -322,6 +328,24 @@ mod tests {
     }
 
     const QUAD: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+
+    #[test]
+    fn gltf_preview_skips_morph_targets_and_keeps_base_geometry() {
+        let base = gltf_json(QUAD, None, &[0, 1, 2, 0, 2, 3]);
+        let mut with_target: serde_json::Value = serde_json::from_slice(&base).unwrap();
+        // Reuse the valid position accessor as this generated fixture's displacement offsets.
+        with_target["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{ "POSITION": 0 }]);
+        let bytes = serde_json::to_vec(&with_target).unwrap();
+        let default_scene = craft_mesh::gltf::read(&bytes, &limits(), &mut craft_mesh::no_external).unwrap();
+        assert_eq!(default_scene.meshes[0].morph_targets.len(), 1, "the fixture contains a readable target");
+        let preview_limits = preview_limits();
+        let preview_scene = craft_mesh::gltf::read(&bytes, &preview_limits, &mut craft_mesh::no_external).unwrap();
+        assert!(preview_scene.meshes[0].morph_targets.is_empty());
+        let normal = load_mesh("base.gltf", &base).unwrap();
+        let morphed = load_mesh("target.gltf", &bytes).unwrap();
+        assert_eq!(morphed.positions, normal.positions);
+        assert_eq!(morphed.indices, normal.indices);
+    }
 
     #[test]
     fn obj_with_excess_vertices_is_rejected() {

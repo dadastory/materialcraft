@@ -1,17 +1,48 @@
-use crate::{MaterialCraftApp, i18n::tr, theme::Tokens};
-use egui::{RichText, Ui};
+use crate::{MaterialCraftApp, i18n::tr};
+use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::dialog::HeldAnswer;
+use craft_ui::display::{Shade, Text};
+use craft_ui::form::{Field, FieldGroup, Help};
+use craft_ui::patterns::form_dialogs::FormDialog;
+use craft_ui::pickers::{ComboBox, Select};
+use craft_ui::text::{NumberField, TextField};
 use materialcraft_engine::{
     GraphTarget,
     core::{ExposedParameter, NodeId, ParameterEditor, Value, ValueType},
 };
 use serde_json::json;
 
+/// The values the dialog edits; `FormDialog` needs a `Default`, which an exposed input has no meaning for.
+#[derive(Clone, PartialEq)]
+struct ExposeDraft(ExposedParameter);
+
+impl Default for ExposeDraft {
+    fn default() -> Self {
+        Self(ExposedParameter {
+            id: String::new(),
+            label: String::new(),
+            group: String::new(),
+            default: Value::Float(0.0),
+            description: String::new(),
+            editor: None,
+            clamp: false,
+            step: None,
+            min: 0.0,
+            max: 1.0,
+            options: Vec::new(),
+            connectable: false,
+        })
+    }
+}
+
 pub(crate) struct ExposeParameterDialog {
     target: GraphTarget,
     node: NodeId,
     parameter: String,
-    input: ExposedParameter,
-    focus_identifier: bool,
+    draft: ExposeDraft,
+    held: HeldAnswer<ExposeDraft>,
 }
 
 impl ExposeParameterDialog {
@@ -26,11 +57,21 @@ impl ExposeParameterDialog {
 
         input.step = Some(input.step());
         app.expose_parameter_dialog =
-            Some(Self { target: GraphTarget::active(&app.session), node, parameter: parameter.into(), input, focus_identifier: true });
+            Some(Self { target: GraphTarget::active(&app.session), node, parameter: parameter.into(), draft: ExposeDraft(input), held: HeldAnswer::new() });
     }
 
-    pub(crate) fn show(app: &mut MaterialCraftApp, context: &egui::Context) {
-        let Some(mut dialog) = app.expose_parameter_dialog.take() else {
+    /// Sets the draft's fields; `None` leaves a field as the draft has it.
+    pub(crate) fn preset_fields(&mut self, identifier: Option<&str>, label: Option<&str>, group: Option<&str>, description: Option<&str>) {
+        let input = &mut self.draft.0;
+        for (field, value) in [(&mut input.id, identifier), (&mut input.label, label), (&mut input.group, group), (&mut input.description, description)] {
+            if let Some(value) = value {
+                *field = value.into();
+            }
+        }
+    }
+
+    pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+        let Some(dialog) = app.expose_parameter_dialog.take() else {
             return;
         };
 
@@ -39,178 +80,134 @@ impl ExposeParameterDialog {
             return;
         }
 
-        let mut confirm = false;
-        let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::unique("expose-parameter")).show(context, |ui| {
-            ui.set_width(620.0_f32.min((context.content_rect().width() - 48.0).max(240.0)));
-            ui.horizontal(|ui| {
-                ui.heading(tr("Expose Parameter"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    cancel |= crate::widgets::icon_button(ui, egui_phosphor::regular::X, tr("Close expose parameter"), false, 20.0).clicked();
-                });
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().max_height((context.content_rect().height() - 160.0).max(160.0)).show(ui, |ui| {
-                dialog.fields(app, ui);
-            });
-            ui.add_space(8.0);
-            ui.label(RichText::new(tr("Changes take effect when the graph input is created.")).italics().color(Tokens::get(context).text_dim));
-            let validation = dialog.validation(app);
-            if let Some(error) = &validation {
-                ui.colored_label(Tokens::get(context).danger, tr(error));
-            }
-            ui.separator();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                cancel |= ui.add_sized([100.0, 28.0], egui::Button::new(tr("Cancel"))).clicked();
-                confirm = ui.add_enabled(validation.is_none(), egui::Button::new(tr("OK")).min_size(egui::vec2(100.0, 28.0))).clicked();
-            });
+        let Self { target, node, parameter, mut draft, mut held } = dialog;
+        let issue = validation(&draft.0, app);
+        let mut form = FormDialog::new(tr("Expose Parameter"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(issue.is_none());
+        if let Some((_, message)) = issue {
+            // A rule whose field is hidden still explains the disabled OK.
+            form = form.ok_reason(tr(message));
+        }
+        let output = form.show(ui, |ui, _, draft| {
+            fields(app, ui, &mut draft.0);
+            validation(&draft.0, app).is_none()
         });
-        if cancel || response.should_close() {
+        if output.closed.is_some() {
             return;
         }
 
-        if confirm {
-            let mut parameters = json!(dialog.input);
-            parameters["bind"] = json!({"node": dialog.node, "param": dialog.parameter});
+        if let Some(filed) = held.take() {
+            let mut parameters = json!(filed.0);
+            parameters["bind"] = json!({"node": node, "param": parameter});
             if app.run("graph.exposed.add", parameters).is_some() {
-                return;
+                held.answer(Ok(()));
+                if held.finish().is_some() {
+                    return;
+                }
+            } else {
+                // `app.run` already toasted the engine's reason.
+                held.refuse(tr("The input could not be added.").into(), filed);
             }
         }
 
-        app.expose_parameter_dialog = Some(dialog);
-    }
-
-    fn fields(&mut self, app: &MaterialCraftApp, ui: &mut Ui) {
-        egui::Grid::new("expose-fields").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-            ui.label(tr("Identifier"));
-            let response = text(ui, "Identifier", &mut self.input.id);
-            if self.focus_identifier {
-                response.request_focus();
-                self.focus_identifier = false;
-            }
-            ui.end_row();
-            ui.label(tr("Label"));
-            text(ui, "Label", &mut self.input.label);
-            ui.end_row();
-            ui.label(tr("Group"));
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 30.0).max(80.0);
-                let response = ui.add(egui::TextEdit::singleline(&mut self.input.group).desired_width(width));
-                crate::widgets::name(&response, egui::Role::TextInput, "Group");
-                ui.menu_button(egui_phosphor::regular::CARET_DOWN, |ui| {
-                    let groups: std::collections::BTreeSet<_> = app
-                        .session
-                        .graph()
-                        .into_iter()
-                        .flat_map(|graph| &graph.exposed)
-                        .map(|input| input.group.as_str())
-                        .filter(|group| !group.is_empty())
-                        .collect();
-                    if ui.button(tr("None")).clicked() {
-                        self.input.group.clear();
-                        ui.close();
-                    }
-                    for group in groups {
-                        if ui.button(group).clicked() {
-                            self.input.group = group.into();
-                            ui.close();
-                        }
-                    }
-                });
-            });
-            ui.end_row();
-            ui.label(tr("Description"));
-            let response = ui.add(egui::TextEdit::multiline(&mut self.input.description).desired_width(ui.available_width()).desired_rows(4));
-            crate::widgets::name(&response, egui::Role::TextInput, "Description");
-            ui.end_row();
-            ui.label(tr("Type / Editor"));
-            ui.horizontal(|ui| {
-                ui.add_enabled(
-                    false,
-                    egui::Button::new(ValueType::of(&self.input.default).map_or("Value", ValueType::label)).min_size(egui::vec2(160.0, 24.0)),
-                );
-                let selected = self.input.editor();
-                let response = egui::ComboBox::from_id_salt("expose-editor").selected_text(tr(selected.label())).width(200.0).show_ui(ui, |ui| {
-                    for editor in ParameterEditor::choices(&self.input.default) {
-                        if ui.selectable_label(selected == *editor, tr(editor.label())).clicked() {
-                            self.input.editor = Some(*editor);
-                        }
-                    }
-                });
-                crate::widgets::name(&response.response, egui::Role::ComboBox, "Editor");
-            });
-            ui.end_row();
-            ui.label(tr("Default"));
-            let editor = self.input.editor();
-            let step = self.input.step();
-            match &mut self.input.default {
-                Value::Float(value) if editor == ParameterEditor::Slider => {
-                    ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
-                    let response =
-                        ui.add(egui::Slider::new(value, self.input.min..=self.input.max).clamping(egui::SliderClamping::Never).step_by(f64::from(step)));
-                    crate::widgets::name(&response, egui::Role::Slider, "Default");
-                }
-                Value::Int(value) if editor == ParameterEditor::Slider => {
-                    ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
-                    let response = ui.add(egui::Slider::new(value, self.input.min as i32..=self.input.max as i32).clamping(egui::SliderClamping::Never));
-                    crate::widgets::name(&response, egui::Role::Slider, "Default");
-                }
-                _ => {
-                    let mut preview = self.input.clone();
-                    preview.label = tr("Default").into();
-                    preview.clamp = false;
-                    if let Some(value) = super::input::input_editor(ui, &preview, &self.input.default)
-                        && let Some(value) = self.input.default.coerce_json(&value)
-                    {
-                        self.input.default = value;
-                    }
-                }
-            }
-            ui.end_row();
-            if matches!(self.input.editor(), ParameterEditor::Slider | ParameterEditor::Input | ParameterEditor::Color) {
-                for (label, value) in [("Min", &mut self.input.min), ("Max", &mut self.input.max)] {
-                    ui.label(tr(label));
-                    let response = ui.add(egui::DragValue::new(value).speed(0.01));
-                    crate::widgets::name(&response, egui::Role::SpinButton, label);
-                    ui.end_row();
-                }
-                ui.label(tr("Clamp"));
-                let response = ui.checkbox(&mut self.input.clamp, tr("Limit values to Min and Max"));
-                crate::widgets::name(&response, egui::Role::CheckBox, "Clamp");
-                ui.end_row();
-                ui.label(tr("Step"));
-                let step = self.input.step.get_or_insert(0.01);
-                let response = ui.add(egui::DragValue::new(step).speed(0.01).max_decimals(6));
-                crate::widgets::name(&response, egui::Role::SpinButton, "Step");
-                ui.end_row();
-            }
-        });
-    }
-
-    fn validation(&self, app: &MaterialCraftApp) -> Option<&'static str> {
-        let identifier = self.input.id.trim();
-        if identifier.is_empty() || !identifier.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
-            return Some("Use letters, digits and underscores for the identifier.");
-        }
-
-        if app.session.graph().is_ok_and(|graph| graph.exposed.iter().any(|input| input.id == identifier)) {
-            return Some("An input already uses this identifier.");
-        }
-
-        if !self.input.min.is_finite() || !self.input.max.is_finite() || self.input.min > self.input.max {
-            return Some("Min must not exceed Max.");
-        }
-
-        if self.input.step.is_some_and(|step| !step.is_finite() || step <= 0.0) {
-            return Some("Step must be greater than zero.");
-        }
-
-        None
+        app.expose_parameter_dialog = Some(Self { target, node, parameter, draft, held });
     }
 }
 
-fn text(ui: &mut Ui, label: &str, value: &mut String) -> egui::Response {
-    let response = ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width()));
-    crate::widgets::name(&response, egui::Role::TextInput, label);
-    response
+/// A field row labelled `label`, with the validation message under it when the message belongs to it.
+fn row(label: &'static str, issue: Option<(&'static str, &'static str)>) -> Field<'static> {
+    let field = Field::new(tr(label));
+    match issue {
+        Some((name, message)) if name == label => field.help(Help::Status(craft_theme::variant::Tone::Bad, tr(message).into())),
+        _ => field,
+    }
+}
+
+fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedParameter) {
+    let issue = validation(input, app);
+    let groups: std::collections::BTreeSet<String> =
+        app.session.graph().into_iter().flat_map(|graph| &graph.exposed).map(|exposed| exposed.group.clone()).filter(|group| !group.is_empty()).collect();
+    let mut group_entries = vec![Entry::new(String::new(), tr("None"))];
+    group_entries.extend(groups.into_iter().map(|group| Entry::new(group.clone(), group)));
+    let editor = input.editor();
+    let with_limits = matches!(editor, ParameterEditor::Slider | ParameterEditor::Input | ParameterEditor::Color);
+
+    let _ = FieldGroup::new(tr("Expose Parameter")).show(ui, |ui, _| {
+        let _ = row("Identifier", issue).show(ui, |ui, _| {
+            let _ = TextField::new(tr("Identifier"), Bind::bound(&mut input.id)).show(ui);
+        });
+        let _ = row("Label", issue).show(ui, |ui, _| {
+            let _ = TextField::new(tr("Label"), Bind::bound(&mut input.label)).show(ui);
+        });
+        let _ = row("Group", issue).show(ui, |ui, _| {
+            let _ = ComboBox::new(tr("Group"), Bind::bound(&mut input.group), &group_entries).show(ui);
+        });
+        let _ = row("Description", issue).show(ui, |ui, _| {
+            let _ = TextField::new(tr("Description"), Bind::bound(&mut input.description)).lines(4).show(ui);
+        });
+        let _ = row("Type", issue).show(ui, |ui, _| {
+            let _ = Button::new(ValueType::of(&input.default).map_or("Value", ValueType::label)).enabled(false).show(ui);
+        });
+        let _ = row("Editor", issue).show(ui, |ui, _| {
+            let choices: Vec<_> = ParameterEditor::choices(&input.default).iter().map(|choice| Entry::new(*choice, tr(choice.label()))).collect();
+            let mut picked = editor;
+            let _ = Select::new(tr("Editor"), Bind::bound(&mut picked), &choices).show(ui);
+            if picked != editor {
+                input.editor = Some(picked);
+            }
+        });
+        let _ = row("Default", issue).show(ui, |ui, _| {
+            let mut preview = input.clone();
+            preview.label = tr("Default").into();
+            preview.clamp = false;
+            let mut landed = None;
+            super::input::input_editor(app, ui, &preview, &input.default, false, &mut |_| {}, |_, events| landed = events.value().cloned());
+            if let Some(value) = landed.and_then(|landed| input.default.coerce_json(&json!(landed))) {
+                input.default = value;
+            }
+        });
+        if with_limits {
+            for (label, limit) in [("Min", &mut input.min), ("Max", &mut input.max)] {
+                let _ = row(label, issue).show(ui, |ui, _| {
+                    let mut typed = Some(f64::from(*limit));
+                    let _ = NumberField::new(tr(label), Bind::bound(&mut typed)).show(ui);
+                    if let Some(typed) = typed {
+                        *limit = typed as f32;
+                    }
+                });
+            }
+            let _ = row("Clamp", issue).show(ui, |ui, _| {
+                let _ = Checkbox::new(Bind::bound(&mut input.clamp)).label(tr("Limit values to Min and Max")).show(ui);
+            });
+            let _ = row("Step", issue).show(ui, |ui, _| {
+                let mut typed = Some(f64::from(*input.step.get_or_insert(0.01)));
+                let _ = NumberField::new(tr("Step"), Bind::bound(&mut typed)).step(0.01).commit_decimals(6).max_decimals(6).show(ui);
+                if let Some(typed) = typed {
+                    input.step = Some(typed as f32);
+                }
+            });
+        }
+    });
+    let _ = Text::new(tr("Changes take effect when the graph input is created.")).shade(Shade::Muted).italic().show(ui);
+}
+
+/// The first rule `input` breaks: the field it belongs to and the message.
+fn validation(input: &ExposedParameter, app: &MaterialCraftApp) -> Option<(&'static str, &'static str)> {
+    let identifier = input.id.trim();
+    if identifier.is_empty() || !identifier.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+        return Some(("Identifier", "Use letters, digits and underscores for the identifier."));
+    }
+
+    if app.session.graph().is_ok_and(|graph| graph.exposed.iter().any(|exposed| exposed.id == identifier)) {
+        return Some(("Identifier", "An input already uses this identifier."));
+    }
+
+    if !input.min.is_finite() || !input.max.is_finite() || input.min > input.max {
+        return Some(("Max", "Min must not exceed Max."));
+    }
+
+    if input.step.is_some_and(|step| !step.is_finite() || step <= 0.0) {
+        return Some(("Step", "Step must be greater than zero."));
+    }
+
+    None
 }

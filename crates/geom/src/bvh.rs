@@ -80,6 +80,32 @@ fn area(lo: Vec3, hi: Vec3) -> f32 {
 }
 
 impl Bvh {
+    /// Nodes in depth-first order with the index after each subtree. A renderer can
+    /// traverse these without a per-ray stack. Leaf ranges index `triangle_order`.
+    pub fn depth_first_nodes(&self) -> Vec<(Vec3, Vec3, std::ops::Range<u32>, u32)> {
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        let mut stack = vec![(0, None)];
+        while let Some((index, parent)) = stack.pop() {
+            if let Some(parent) = parent {
+                let next = nodes.len() as u32;
+                let node: &mut (Vec3, Vec3, std::ops::Range<u32>, u32) = &mut nodes[parent];
+                node.3 = next;
+                continue;
+            }
+            let node = self.nodes[index];
+            let next = nodes.len();
+            nodes.push((node.lo.into(), node.hi.into(), node.first..node.first + node.count, (next + 1) as u32));
+            if node.count == 0 && !self.order.is_empty() {
+                stack.extend([(index, Some(next)), (node.first as usize + 1, None), (node.first as usize, None)]);
+            }
+        }
+        nodes
+    }
+
+    pub fn triangle_order(&self) -> &[u32] {
+        &self.order
+    }
+
     pub fn new(mesh: &Mesh) -> Bvh {
         let n = mesh.triangle_count();
         let mut tris = Vec::with_capacity(n);

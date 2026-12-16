@@ -1,93 +1,145 @@
 //! The toolbar below the image: how the pixels are shown on the left, tiling and zoom on the right
 
-use egui::Ui;
-use egui_phosphor::regular as icon;
+use craft_behavior::IconId;
+use craft_behavior::kurbo::Size;
+use craft_ui::bars::{Bar, BarKind};
+use craft_ui::buttons::{Button, IconButton, ToggleButton};
+use craft_ui::canvas::{ViewCommands, ViewTarget};
+use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::menu::{Menu, MenuItem};
+use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::env::Env;
+use craft_ui::text::ZoomField;
+use egui::{Rect, Ui, vec2};
 use serde_json::json;
 
+use super::shown::Shown;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::state::ImageCamera;
-use crate::theme::Tokens;
 
-const BUTTON_SIDE: f32 = 20.0;
-const ZOOM_FIELD_WIDTH: f32 = 58.0;
+/// The channels the view can show: the `view.2d` id and label.
+pub(crate) const CHANNELS: [(&str, &str); 5] = [("rgba", "RGB"), ("r", "Red"), ("g", "Green"), ("b", "Blue"), ("a", "Alpha")];
 
-/// The channels the view can show: the `view.2d` id, the label and the key that picks it over the view
-pub(super) const CHANNELS: [(&str, &str, egui::Key); 5] =
-    [("rgba", "RGB", egui::Key::C), ("r", "Red", egui::Key::R), ("g", "Green", egui::Key::G), ("b", "Blue", egui::Key::B), ("a", "Alpha", egui::Key::A)];
-
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    egui::Frame::NONE.fill(tokens.panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            channel_menu(app, ui);
-
-            // The backdrop and alpha handling only show with all channels
-            let all_channels = app.session.view2d.channel == "rgba";
-            ui.add_enabled_ui(all_channels, |ui| {
-                setting(app, ui, icon::CHECKERBOARD, "Show a checkerboard behind transparent pixels", "checkerboard", app.session.view2d.checkerboard);
-                setting(app, ui, icon::EXCLUDE, "The colors are already multiplied by their alpha", "premultiplied", app.session.view2d.premultiplied);
-            });
-            setting(app, ui, icon::MONITOR, "The values are sRGB encoded; off shows them as linear light", "srgb", app.session.view2d.srgb);
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| zoom_controls(app, ui));
-        });
-    });
+/// What a control of the bar asked for this pass, applied after the bar: the bar's body and its trailing group are
+/// two closures, so neither holds the app.
+enum Act {
+    /// Run `view.2d` with these parameters.
+    View(serde_json::Value),
+    /// Apply a view command to the shown image's view.
+    Zoom(ViewCommands),
+    /// Take the zoom field's view.
+    Field(craft_behavior::CanvasView),
+    /// Fit again, until the view moves.
+    Fit,
 }
 
-/// A toggle button for one boolean `view.2d` setting
-fn setting(app: &mut MaterialCraftApp, ui: &mut Ui, icon: &str, tooltip: &str, parameter: &str, on: bool) {
-    if crate::widgets::icon_button(ui, icon, tr(tooltip), on, BUTTON_SIDE).clicked() {
-        app.run("view.2d", json!({parameter: !on}));
+fn icon(name: &'static str) -> IconSpec<'static> {
+    IconSpec::svg(IconId::new(name))
+}
+
+/// A toggle button for one boolean `view.2d` setting, named by its tooltip text
+fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static str, parameter: &str, on: bool, enabled: bool) {
+    let mut value = on;
+    ToggleButton::new(tr(name), Bind::bound(&mut value)).icon(icon(glyph)).icon_only().tooltip(tr(name)).enabled(enabled).show(ui);
+    if value != on {
+        acts.push(Act::View(json!({parameter: value})));
     }
 }
 
-fn channel_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let current = app.session.view2d.channel.clone();
-    let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label, _)| label);
-    let response = crate::widgets::chip(ui, &format!("{} {}", tr(label), icon::CARET_DOWN), current != "rgba").on_hover_text(tr("Channels shown"));
-    crate::widgets::name(&response, egui::Role::Button, "Channels shown");
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
+    let settings = app.session.view2d.clone();
+    let channel = settings.channel.clone();
+    // Zoom In, Zoom Out and 1:1 keep the view's centre, so any rect with area places it; the canvas puts it in its own.
+    let unit = Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
+    let image = shown.map(|shown| (super::viewport::image_view(app, unit, shown.size), Size::new(f64::from(shown.size[0]), f64::from(shown.size[1]))));
+    let fit = app.ui.image_camera.fit;
+    let mut body_acts = Vec::new();
+    let mut trailing_acts = Vec::new();
 
-    egui::Popup::menu(&response).show(|ui| {
-        for (id, label, key) in CHANNELS {
-            let entry = egui::Button::selectable(current == id, tr(label)).shortcut_text(key.name());
-            if ui.add(entry).clicked() {
-                app.run("view.2d", json!({"channel": id}));
-                ui.close();
+    Bar::new(tr("2D view display"), BarKind::Options).compact().trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(
+        ui,
+        |ui, _| {
+            channel_menu(ui, &mut body_acts, &channel);
+
+            // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
+            let all_channels = channel == "rgba";
+            setting(ui, &mut body_acts, "grid", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
+            setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
+            setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
+        },
+    );
+
+    let ppp = ui.ctx().pixels_per_point();
+    let scheme = Env::of(ui).view().get::<craft_behavior::ZoomScheme>();
+    for act in body_acts.into_iter().chain(trailing_acts) {
+        match act {
+            Act::View(parameters) => {
+                app.run("view.2d", parameters);
+            }
+            Act::Fit => app.ui.image_camera = ImageCamera::default(),
+            Act::Field(view) => app.ui.image_camera = ImageCamera::from_view(&view, false),
+            Act::Zoom(command) => {
+                let Some((mut view, document)) = image else { continue };
+                command.apply(&mut view, &ViewTarget::new(document), None, ppp, &scheme);
+                app.ui.image_camera = ImageCamera::from_view(&view, false);
+            }
+        }
+    }
+}
+
+/// The channel button and its menu of radio rows
+fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
+    let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label)| label);
+    let opener = Button::new(tr(label))
+        .trailing_icon(craft_ui::controls::disclosure::DisclosureGlyph::menu_button())
+        .popup(PopupKind::Menu)
+        .selected(current != "rgba")
+        .tooltip(tr("Channels shown"))
+        .description(tr("Channels shown"))
+        .show(ui);
+
+    // The measuring pass has no rows and would clear the open menu's keyboard shortcuts
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "2D channel menu") {
+        return;
+    }
+
+    let mut picked = None;
+    Menu::new(tr("Channels shown")).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
+        for (id, label) in CHANNELS {
+            if MenuItem::new(tr(label)).radio_mark(current == id).show(ui).ran {
+                picked = Some(id);
             }
         }
     });
+    if let Some(id) = picked {
+        acts.push(Act::View(json!({"channel": id})));
+    }
 }
 
-/// Right to left: the zoom lock, the zoom buttons around the zoom field, then the sizing toggles
-fn zoom_controls(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let view = &app.session.view2d;
-    let (maintain_zoom, physical_size, tiled) = (view.maintain_zoom, view.physical_size, view.tiled);
+/// In reading order: tiling, sizing, Fit, 1:1, Zoom out, the zoom field, Zoom in and the zoom lock at the end
+fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engine::View2d, image: Option<(craft_behavior::CanvasView, Size)>, fit: bool) {
+    let has_image = image.is_some();
+    setting(ui, acts, "grid_small", "Repeat the image to check its tiling", "tiled", settings.tiled, true);
+    setting(ui, acts, "ruler", "Show the image in the proportions of the graph's physical size", "physicalSize", settings.physical_size, true);
 
-    let lock = if maintain_zoom { icon::LOCK } else { icon::LOCK_OPEN };
-    setting(app, ui, lock, "Keep the zoom when the image size changes; off keeps the image's size on screen", "maintainZoom", maintain_zoom);
+    if IconButton::new(icon("maximize_2")).label(tr("Fit")).tooltip(tr("Fit")).selected(fit).enabled(has_image).show(ui).clicked() {
+        acts.push(Act::Fit);
+    }
+    if Button::new("1:1").tooltip(tr("Actual pixels")).enabled(has_image).show(ui).clicked() {
+        acts.push(Act::Zoom(ViewCommands::ActualPixels));
+    }
+    if IconButton::new(icon("minus")).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
+        acts.push(Act::Zoom(ViewCommands::ZoomOut));
+    }
+    let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document)).show(ui);
+    if let Some(view) = field.view.value() {
+        acts.push(Act::Field(*view));
+    }
+    if IconButton::new(icon("plus")).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
+        acts.push(Act::Zoom(ViewCommands::ZoomIn));
+    }
 
-    if crate::widgets::icon_button(ui, icon::PLUS, tr("Zoom in"), false, BUTTON_SIDE).clicked() {
-        app.ui.image_camera = app.ui.image_camera.zoomed(1.0, [0.0, 0.0]);
-    }
-    let mut percent = app.ui.image_camera.zoom * 100.0;
-    let (lowest, highest) = (ImageCamera::ZOOM.0 * 100.0, ImageCamera::ZOOM.1 * 100.0);
-    let displayed_range = lowest.min(percent)..=highest.max(percent);
-    let field = ui.add_sized([ZOOM_FIELD_WIDTH, BUTTON_SIDE], egui::DragValue::new(&mut percent).range(displayed_range).max_decimals(2).suffix("%"));
-    crate::widgets::name(&field, egui::Role::SpinButton, "Zoom");
-    if field.changed() {
-        app.ui.image_camera = ImageCamera { zoom: percent / 100.0, fit: false, ..app.ui.image_camera }.sanitized();
-    }
-    if crate::widgets::icon_button(ui, icon::MINUS, tr("Zoom out"), false, BUTTON_SIDE).clicked() {
-        app.ui.image_camera = app.ui.image_camera.zoomed(-1.0, [0.0, 0.0]);
-    }
-
-    if ui.small_button("1:1").on_hover_text(tr("Actual pixels")).clicked() {
-        app.ui.image_camera = ImageCamera { zoom: 1.0, offset: [0.0, 0.0], fit: false };
-    }
-    if crate::widgets::icon_button(ui, icon::CORNERS_OUT, tr("Fit"), app.ui.image_camera.fit, BUTTON_SIDE).clicked() {
-        app.ui.image_camera = ImageCamera::default();
-    }
-    setting(app, ui, icon::RULER, "Show the image in the proportions of the graph's physical size", "physicalSize", physical_size);
-    setting(app, ui, icon::GRID_FOUR, "Repeat the image to check its tiling", "tiled", tiled);
+    let lock = if settings.maintain_zoom { "lock" } else { "lock_open" };
+    setting(ui, acts, lock, "Keep the zoom when the image size changes; off keeps the image's size on screen", "maintainZoom", settings.maintain_zoom, true);
 }

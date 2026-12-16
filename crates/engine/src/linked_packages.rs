@@ -10,6 +10,9 @@ fn references(package: &Package) -> impl Iterator<Item = &GraphInstance> {
 }
 
 fn reaches(package: &Package, changed: &BTreeSet<String>, sources: &BTreeMap<String, Arc<Package>>) -> bool {
+    if changed.is_empty() {
+        return false;
+    }
     let mut pending: Vec<_> = references(package).filter(|instance| !instance.package.is_empty()).map(|instance| instance.package.as_str()).collect();
     let mut visited = BTreeSet::new();
     while let Some(file) = pending.pop() {
@@ -29,61 +32,92 @@ fn reaches(package: &Package, changed: &BTreeSet<String>, sources: &BTreeMap<Str
     false
 }
 
-fn interfaces(package: &mut Package, sources: &BTreeMap<String, Arc<Package>>) -> bool {
-    let updates: Vec<_> = package
-        .graphs
-        .iter()
-        .enumerate()
-        .flat_map(|(graph_index, graph)| graph.nodes.iter().enumerate().map(move |(node_index, node)| (graph_index, node_index, graph, node)))
-        .filter_map(|(graph_index, node_index, owner, node)| {
-            let mut instance = node.instance.clone().or_else(|| {
-                if node.def != "graph_instance" {
-                    return None;
-                }
+/// The declared interface is shared by every instance of the same source during a refresh.
+struct Interface {
+    inputs: Vec<materialcraft_core::GraphPort>,
+    outputs: Vec<materialcraft_core::GraphPort>,
+    input_names: BTreeSet<String>,
+    output_names: BTreeSet<String>,
+    defaults: BTreeMap<String, materialcraft_core::Value>,
+    label: String,
+}
 
-                let materialcraft_core::Value::Text(name) = node.params.get("graph")? else { return None };
-                Some(GraphInstance {
-                    label: String::new(),
-                    defaults: Default::default(),
-                    package: String::new(),
-                    graph: name.clone(),
-                    inputs: Vec::new(),
-                    outputs: Vec::new(),
-                })
-            })?;
-            let source = if instance.package.is_empty() { &*package } else { sources.get(&instance.package)?.as_ref() };
-            let (_, graph) = source.graph_by_name(&instance.graph)?;
-            if graph.function.is_some() {
-                return None;
-            }
+impl Interface {
+    fn new(graph: &materialcraft_core::Graph) -> Self {
+        let (inputs, outputs) = materialcraft_nodes::graph_interface::graph_ports(graph);
+        Self {
+            input_names: inputs.iter().map(|p| p.identifier.clone()).collect(),
+            output_names: outputs.iter().map(|p| p.identifier.clone()).collect(),
+            inputs,
+            outputs,
+            defaults: graph.exposed.iter().map(|p| (p.id.clone(), graph.input_value(&p.id).unwrap_or(&p.default).clone())).collect(),
+            label: graph.display_name().into(),
+        }
+    }
+}
 
-            let (mut inputs, mut outputs) = materialcraft_nodes::graph_interface::graph_ports(graph);
+fn keep_connected_ports(
+    declared: &[materialcraft_core::GraphPort],
+    names: &BTreeSet<String>,
+    previous: &[materialcraft_core::GraphPort],
+    connected: impl Fn(&str) -> bool,
+) -> Vec<materialcraft_core::GraphPort> {
+    let mut ports = declared.to_vec();
+    let mut added = BTreeSet::new();
+    ports.extend(previous.iter().filter(|p| !names.contains(&p.identifier) && connected(&p.identifier) && added.insert(&p.identifier)).cloned());
+    ports
+}
 
-            // Keep connected missing ports so saving cannot silently discard the user's wires
-            for port in &instance.inputs {
-                if owner.connections.iter().any(|wire| wire.to == node.id && wire.to_port == port.identifier)
-                    && !inputs.iter().any(|input| input.identifier == port.identifier)
+pub(crate) fn interfaces(package: &mut Package, sources: &BTreeMap<String, Arc<Package>>) -> bool {
+    let mut declared = BTreeMap::new();
+    let mut updates = Vec::new();
+    for (graph_index, owner) in package.graphs.iter().enumerate() {
+        // Most instances only use current ports. Index wires on demand for removed sockets.
+        let incoming = std::cell::OnceCell::<BTreeSet<_>>::new();
+        let outgoing = std::cell::OnceCell::<BTreeSet<_>>::new();
+        for (node_index, node) in owner.nodes.iter().enumerate() {
+            let (file, name) = match &node.instance {
+                Some(instance) => (instance.package.as_str(), instance.graph.as_str()),
+                None if node.def == "graph_instance"
+                    && let Some(materialcraft_core::Value::Text(name)) = node.params.get("graph") =>
                 {
-                    inputs.push(port.clone());
+                    ("", name.as_str())
                 }
-            }
-            for port in &instance.outputs {
-                if owner.connections.iter().any(|wire| wire.from == node.id && wire.from_port == port.identifier)
-                    && !outputs.iter().any(|output| output.identifier == port.identifier)
-                {
-                    outputs.push(port.clone());
+                None => continue,
+            };
+            let interface = match declared.entry((file, name)) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let source = if file.is_empty() { Some(&*package) } else { sources.get(file).map(AsRef::as_ref) };
+                    let Some((_, graph)) = source.and_then(|p| p.graph_by_name(name)).filter(|(_, g)| g.function.is_none()) else { continue };
+                    entry.insert(Interface::new(graph))
                 }
+            };
+            if node.instance.as_ref().is_some_and(|i| {
+                i.inputs == interface.inputs && i.outputs == interface.outputs && i.label == interface.label && i.defaults == interface.defaults
+            }) {
+                continue;
             }
-
-            instance.inputs = inputs;
-            instance.outputs = outputs;
-            instance.defaults =
-                graph.exposed.iter().map(|parameter| (parameter.id.clone(), graph.input_value(&parameter.id).unwrap_or(&parameter.default).clone())).collect();
-            instance.label = graph.display_name().into();
-            (node.instance.as_ref() != Some(&instance)).then_some((graph_index, node_index, instance))
-        })
-        .collect();
-
+            let old = node.instance.as_ref();
+            let inputs = keep_connected_ports(&interface.inputs, &interface.input_names, old.map_or(&[], |i| i.inputs.as_slice()), |port| {
+                incoming.get_or_init(|| owner.connections.iter().map(|wire| (wire.to, wire.to_port.as_str())).collect()).contains(&(node.id, port))
+            });
+            let outputs = keep_connected_ports(&interface.outputs, &interface.output_names, old.map_or(&[], |i| i.outputs.as_slice()), |port| {
+                outgoing.get_or_init(|| owner.connections.iter().map(|wire| (wire.from, wire.from_port.as_str())).collect()).contains(&(node.id, port))
+            });
+            let instance = GraphInstance {
+                package: file.into(),
+                graph: name.into(),
+                label: interface.label.clone(),
+                defaults: interface.defaults.clone(),
+                inputs,
+                outputs,
+            };
+            if old != Some(&instance) {
+                updates.push((graph_index, node_index, instance));
+            }
+        }
+    }
     let mut changed = !updates.is_empty();
     for (graph, node, instance) in updates {
         if let Some(node) = package.graphs.get_mut(graph).and_then(|graph| graph.nodes.get_mut(node)) {
@@ -91,11 +125,20 @@ fn interfaces(package: &mut Package, sources: &BTreeMap<String, Arc<Package>>) -
         }
     }
 
+    if !package.graphs.iter().flat_map(|g| g.functions()).any(|f| f.nodes.iter().any(|n| n.instance.is_some())) {
+        return changed;
+    }
     let local = package.clone();
-    for function in package.graphs.iter_mut().flat_map(|graph| graph.functions_mut()) {
+    let mut resolver = materialcraft_nodes::function::InstanceResolver::new(&local, sources);
+    for function in package
+        .graphs
+        .iter_mut()
+        .filter(|graph| graph.functions().any(|f| f.nodes.iter().any(|n| n.instance.is_some())))
+        .flat_map(|graph| graph.functions_mut())
+    {
         if function.nodes.iter().any(|node| node.instance.is_some()) {
             let previous = function.clone();
-            materialcraft_nodes::function::resolve_instances(function, &local, sources);
+            resolver.resolve(function);
             changed |= *function != previous;
         }
     }
@@ -118,8 +161,9 @@ impl Session {
 
         let mut sources = self.linked_sources.clone();
 
-        // Interface types can propagate through several files; the workspace has at most 64 open packages
-        for _ in 0..64 {
+        let open_graphs: usize = self.open_packages().iter().map(|(_, package, _, _)| package.graphs.len()).sum();
+        let mut passes = 0usize;
+        loop {
             for (_, package, path, _) in self.open_packages() {
                 let Some(path) = path else { continue };
                 let same = sources
@@ -169,7 +213,11 @@ impl Session {
                 updated |= interfaces(&mut document.pkg, &sources);
             }
 
-            if !updated {
+            passes += 1;
+            // A type can cross one definition per pass. Bound cyclic references by the
+            // actual reachable definitions while allowing a valid chain of any length.
+            let definitions = active.iter().filter_map(|path| previous_sources.get(path)).fold(open_graphs, |count, p| count.saturating_add(p.graphs.len()));
+            if !updated || passes > definitions {
                 break;
             }
         }

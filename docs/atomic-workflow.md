@@ -12,8 +12,8 @@ function, combines its gradient with an iterated pattern, and blurs the result. 
 output and a value output.
 
 Use the library or Space search to add primitives and drag between ports to connect them.
-Space, Tab or a double-click on empty canvas opens the node search in graphs and Function canvases
-alike; a Function canvas lists the operations it takes, then the library's functions. Drop a wire
+Space or a double-click on empty canvas opens node search. Tab is optional in Graph preferences.
+A Function canvas lists the operations it takes, then the library's functions. Drop a wire
 from an output or an input on empty canvas to search for a node that connects to it. The graph
 toolbar's second row adds every atomic node with one click; in a Function canvas it adds the common
 function nodes, wired from the selected node when it has an input.
@@ -35,11 +35,11 @@ incompatible types, and commands reject the same choice without changing the gra
 Processor expects Float in grayscale mode and Float4 in color mode; standalone functions and
 Value Processors have no fixed output type. If an existing output becomes incompatible during
 editing, the graph remains editable and reports the type mismatch.
-Select an FX-Map and press **Ctrl+E**, or right-click it and choose **Edit graph**.
+Select an FX-Map and press **Ctrl+E** (**Command+E** on Mac), or right-click it and choose **Edit graph**.
 This enters its subgraph in the main canvas. Add Quadrant, Switch, Iterate or vertical Dot nodes, drag from
 bottom ports to top ports, and choose **Set as root** from a node’s context menu. Alt-click a port
 to disconnect it. Selected-node parameters appear in Properties. Click the parent breadcrumb
-or press **Alt+Left** to return. Positions and connections are saved in SBS.
+to return. Positions and connections are saved in SBS.
 
 New FX-Map nodes start with a Quadrant root. Their main-graph inputs start with Background and
 Input image 0; connecting an image exposes the next image input. Pixel Processor and Value Processor
@@ -114,8 +114,8 @@ Reconnecting a wire is one undo step; an invalid drop leaves the original connec
 The graph context menu offers a flat Add node list, annotations, output views, thumbnails,
 saving, clipboard actions, navigation pins and selection actions. Paste and Duplicate retain
 incoming links within their source graph; their “without link” variants retain only wires
-between copied nodes. F5 clears thumbnails; Compute nodes thumbnails restores them. F2 and
-Shift+F2 cycle through navigation pins. Pin names, positions and order persist as native SBS
+between copied nodes. F5 rebuilds node thumbnails. Visible nodes refill automatically. F2 cycles
+through navigation pins. Pin names, positions and order persist as native SBS
 canvas objects in both Graph and Function Graph files.
 
 
@@ -136,5 +136,4 @@ order; Library previews are sorted by name. The regular graph menu separates pri
 Dot is excluded from every Add node list and is added through its separate action. Function
 Graph and both processor menus include Sample gray and Sample color. These samplers can also be
 dragged from the Library into either processor function. FX-Map lists
-Quadrant, Switch, Iterate in that order. Type a letter to enable names starting
-with it while keeping the full list visible; Backspace clears the filter.
+Quadrant, Switch, Iterate in that order.

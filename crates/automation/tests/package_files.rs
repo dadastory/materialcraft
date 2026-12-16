@@ -182,3 +182,121 @@ fn scoped_publication_resolves_linked_graphs_and_images_using_the_granted_read_r
         }
     }
 }
+
+mod gpu_pixel_processor {
+    use super::*;
+
+    use materialcraft_engine::{
+        NodeLibrary, commands,
+        core::{OutputFormat, SizeMode},
+        formats::project,
+    };
+    use std::sync::Arc;
+
+    #[test]
+    #[ignore = "requires a hardware compute adapter"]
+    fn smart_auto_tile_edge_mask_matches_cpu_after_a_gpu_parameter_edit() {
+        let source = include_bytes!("../../../assets/sbs/smart_auto_tile.mcraft");
+        let mut pkg = project::read(source, "smart_auto_tile.mcraft").unwrap().pkg;
+        let graph = pkg.graphs.first_mut().unwrap();
+
+        // Isolate the procedural mask from downstream bitmap reads
+        let id = graph.nodes.iter().find(|node| node.def == "pixel_processor" && graph.connections.iter().all(|edge| edge.to != node.id)).unwrap().id;
+        graph.retain_nodes(|node| node == id);
+        let base = &mut graph.node_mut(id).unwrap().base;
+        base.size_mode = SizeMode::Absolute;
+        base.size = [12, 11];
+        base.format = OutputFormat::U16;
+
+        let empty = Arc::new(NodeLibrary::default());
+        let mut cpu = Session::with_library(pkg.clone(), Arc::clone(&empty));
+        let mut gpu = Headless::new(Session::with_library(pkg, empty), Filesystem::Denied);
+        let mut previous: Option<Vec<f32>> = None;
+
+        for offset in [0.0, 0.1875] {
+            let parameters = json!({"id": "edge_cut_offset", "value": [offset, 0.0]});
+            commands::execute_request(&mut cpu, "graph.exposed.set", &parameters).unwrap();
+            gpu.command_run("graph.exposed.set", parameters).unwrap();
+
+            let reference = cpu.cook().image(id, 0).unwrap();
+            let reply = gpu.command_run("graph.cook", json!({})).unwrap();
+            let result = &reply["nodes"][0];
+            assert_eq!(result["backend"], "gpu", "{reply}");
+            assert_eq!(reply["gpuOperations"]["pixel_processor"], 1);
+            assert_eq!(reply["gpuTransfers"]["inputUploadBytes"], 0);
+            let got = gpu.session.cooked.image(id, 0).unwrap();
+
+            assert_eq!((got.width(), got.height()), (4096, 2048));
+            assert!(got.integer_sampling());
+            assert_eq!(got.data(), reference.data());
+            assert_ne!(got.get_gray(0, 0, false), got.get_gray(4095, 0, false), "the mask has a visible edge");
+            if let Some(first) = previous.as_ref() {
+                assert_ne!(got.data(), first.as_slice(), "changing the offset must move the edge");
+            }
+
+            previous = Some(got.data().to_vec());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a hardware compute adapter"]
+fn clouds_2_draws_all_three_fx_maps_on_gpu() {
+    check_clouds_2_gpu("sbs://noise_clouds_2_v2.sbs", true);
+}
+
+#[test]
+#[ignore = "requires a hardware compute adapter"]
+fn legacy_clouds_2_draws_all_three_fx_maps_on_gpu() {
+    check_clouds_2_gpu("sbs://clouds_2.sbs", false);
+}
+
+fn check_clouds_2_gpu(path: &str, connected: bool) {
+    use materialcraft_engine::{NodeLibrary, file_cmds};
+    use std::sync::Arc;
+
+    let mut cpu = Session::with_library(Package::new("Clouds 2"), Arc::new(NodeLibrary::default()));
+    file_cmds::open_file(&mut cpu, path).unwrap();
+    cpu.graph_mut().unwrap().size = [12; 2];
+    let ids: Vec<_> =
+        cpu.graph().unwrap().nodes.iter().filter(|node| node.def == "fx_map" || node.def == "output").map(|node| (node.id, node.def == "output")).collect();
+    let mut gpu = Headless::new(Session::with_library(cpu.pkg.clone(), Arc::new(NodeLibrary::default())), Filesystem::Denied);
+
+    for seed in [0, 1] {
+        cpu.graph_mut().unwrap().seed = seed;
+        gpu.session.graph_mut().unwrap().seed = seed;
+        let start = std::time::Instant::now();
+        cpu.cook();
+        let cpu_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let reply = gpu.command_run("graph.cook", json!({})).unwrap();
+        let gpu_time = start.elapsed();
+        eprintln!("{path} seed {seed}: CPU {cpu_time:?}, GPU {gpu_time:?}, {reply}");
+        assert_eq!(reply["gpuOperations"]["fx_map"], 3, "{reply}");
+        if connected {
+            let reused = reply["nodes"].as_array().unwrap().iter().filter(|n| n["gpu"]["reusedInputBytes"].as_u64().is_some_and(|bytes| bytes > 0));
+            assert_eq!(reused.count(), 2, "{reply}");
+        }
+        for (id, output) in &ids {
+            let expected = cpu.cooked.image(*id, 0).unwrap();
+            let actual = gpu.session.cooked.image(*id, 0).unwrap();
+            assert_eq!(actual.data().len(), expected.data().len());
+            let code = |sample: f32| (sample * 65535.0).round() as u32;
+            let maximum = actual
+                .data()
+                .iter()
+                .zip(expected.data())
+                .map(|(&actual, &expected)| {
+                    assert!(actual.is_finite() && expected.is_finite());
+                    code(actual).abs_diff(code(expected))
+                })
+                .max()
+                .unwrap_or_default();
+            eprintln!("{id:?} maximum difference {maximum} U16 codes");
+
+            // The legacy output combines all three maps through Blend and Levels
+            let tolerance = if *output && !connected { 4 } else { 2 };
+            assert!(maximum <= tolerance, "node {id:?}: max sample error {maximum} U16 codes");
+        }
+    }
+}

@@ -62,14 +62,12 @@ pub(super) fn placeholder_outputs(output_uids: &[(String, bool)], bridgings: Opt
     }
     outputs
 }
-pub(super) fn add_placeholder_input(node: &mut Node, port: &str) {
-    if port.is_empty() || port.contains(',') {
-        return;
-    }
-
+pub(super) fn add_placeholder_inputs(node: &mut Node, ports: &[&str]) {
     let (mut inputs, _) = missing_ports(node);
-    if !inputs.iter().any(|p| p == port) {
-        inputs.push(port.to_string());
+    let mut known: std::collections::HashSet<_> = inputs.iter().map(String::as_str).collect();
+    let added: Vec<_> = ports.iter().copied().filter(|port| !port.is_empty() && !port.contains(',') && known.insert(port)).map(str::to_string).collect();
+    if !added.is_empty() {
+        inputs.extend(added);
         node.params.insert("inputs".into(), Value::Text(inputs.join(",")));
     }
 }

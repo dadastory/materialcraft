@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+pollster = "0.4"
 craft-materialx = { workspace = true }
 materialcraft-core = { workspace = true }
 craft-texture = { workspace = true }
@@ -21,6 +22,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true

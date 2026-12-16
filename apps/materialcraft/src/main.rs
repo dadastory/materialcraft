@@ -1,8 +1,9 @@
 //! MaterialCraft desktop app
 //! Usage: `materialcraft [package.sbs] [--control <port>] [--empty] [--version]`
 //!
-//! A Nightly build takes the Launcher's protocol instead:
-//! `materialcraft --launch-profile nightly-v1 --profile-root <abs> -- [files…]`, and answers
+//! A Nightly build self-isolates into `craft_nightly::canonical_profile_root("materialcraft")`
+//! on direct launch, and also accepts ArtCraft Launcher's protocol:
+//! `materialcraft --launch-profile nightly-v1 --profile-root <abs> -- [files…]`, answering
 //! `… --version` before any profile, window or logging work.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
@@ -109,10 +110,39 @@ fn initial_session(args: &Args) -> Session {
 }
 
 fn icon() -> Option<egui::IconData> {
-    let bytes = if launch_profile::current().is_nightly() { ICON_NIGHTLY_PNG } else { ICON_PNG };
-    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
-    let (w, h) = img.dimensions();
-    Some(egui::IconData { rgba: img.into_raw(), width: w, height: h })
+    let macos = cfg!(target_os = "macos");
+    let executable = if macos { std::env::current_exe().ok() } else { None };
+    window_icon(macos, executable.as_deref(), launch_profile::current().is_nightly())
+}
+
+fn window_icon(macos: bool, executable: Option<&std::path::Path>, nightly: bool) -> Option<egui::IconData> {
+    // An explicit empty icon tells eframe to keep the bundle's ICNS instead of installing its fallback
+    if macos && executable.is_some_and(in_app_bundle) {
+        return Some(egui::IconData::default());
+    }
+
+    let bytes = if nightly { ICON_NIGHTLY_PNG } else { ICON_PNG };
+    let tile = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let image = if macos {
+        // Match the 824/1024 tile in packaging/icons.sh for standalone launches
+        let side = tile.width();
+        let inset = side * 100 / 1024;
+        let inner = side - inset * 2;
+        let scaled = image::imageops::resize(&tile, inner, inner, image::imageops::FilterType::Lanczos3);
+        let mut canvas = image::RgbaImage::new(side, side);
+        image::imageops::replace(&mut canvas, &scaled, inset.into(), inset.into());
+        canvas
+    } else {
+        tile
+    };
+    let (width, height) = image.dimensions();
+    Some(egui::IconData { rgba: image.into_raw(), width, height })
+}
+
+fn in_app_bundle(executable: &std::path::Path) -> bool {
+    let Some(directory) = executable.parent() else { return false };
+    directory.ends_with("Contents/MacOS")
+        && directory.ancestors().nth(2).and_then(std::path::Path::extension).is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
 }
 
 /// A scripted run (`--control` or `MATERIALCRAFT_NO_PREFS`) gets no update prompt over the window it drives
@@ -152,13 +182,6 @@ fn report_launch_profile_error(error: &str) {
     }
 }
 
-/// A Nightly answers a version query before any profile work: the plain `--version`/`-V` that
-/// packaging scripts and workflows run, or the Launcher's own
-/// `--launch-profile nightly-v1 --profile-root <dir> --version`. Stable keeps its own startup.
-fn early_version_query(flavor: build_flavor::BuildFlavor, argv: &[std::ffi::OsString]) -> bool {
-    flavor == build_flavor::BuildFlavor::NightlyV1 && (build_flavor::version_query(argv) || launch_profile::version_query(argv))
-}
-
 /// The usage text a plain `--help`/`-h` prints, before anything needs a profile.
 fn print_usage() {
     println!("{}\n\nUsage: materialcraft [package.sbs] [--control <port>] [--empty]", version());
@@ -170,11 +193,16 @@ fn early_help_query(argv: &[std::ffi::OsString]) -> bool {
     matches!(argv, [only] if matches!(only.to_str(), Some("--help" | "-h")))
 }
 
+/// Preserves the Launcher's `--` separator when forwarding arguments to `parse_args`.
+fn forwarded_args(launch: &launch_profile::Launch) -> Vec<std::ffi::OsString> {
+    launch.passthrough_args_with_launcher_separator()
+}
+
 /// Select the immutable launch profile before any startup service or side effect.
 fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
-    // The trusted Launcher protocol is decided before logging, updates, fonts or saved state.
+    // The launch profile is decided before logging, updates, fonts or saved state.
     let argv: Vec<_> = std::env::args_os().skip(1).collect();
-    if early_version_query(build_flavor::COMPILED, &argv) {
+    if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && build_flavor::version_query(&argv) {
         println!("{}", version());
         return None;
     }
@@ -182,19 +210,18 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
         print_usage();
         return None;
     }
-    let early = launch_profile::parse(argv)
-        .and_then(|launch| {
-            build_flavor::require_profile(build_flavor::COMPILED, &launch.profile)?;
-            initialize_nightly_process_identity().map_err(|error| error.to_string())?;
-            Ok(launch)
-        })
-        .and_then(|launch| {
-            launch_profile::prepare(launch, |root| launch_profile::validate_root(root, |key| std::env::var_os(key), std::env::current_exe().ok().as_deref()))
-        })
-        .unwrap_or_else(|error| {
-            report_launch_profile_error(&error);
-            std::process::exit(2)
-        });
+    let early = launch_profile::prepare_launch(build_flavor::COMPILED, argv).unwrap_or_else(|error| {
+        report_launch_profile_error(&error.to_string());
+        std::process::exit(2)
+    });
+    if early.is_version_query() {
+        println!("{}", version());
+        return None;
+    }
+    if let Err(error) = initialize_nightly_process_identity() {
+        report_launch_profile_error(&error.to_string());
+        std::process::exit(2);
+    }
     let identity = if early.profile.is_nightly() { os_window::LaunchIdentity::NightlyV1 } else { os_window::LaunchIdentity::Stable };
     if let Err(error) = os_window::select_identity(identity).and_then(|()| match early.profile.root() {
         Some(root) => materialcraft_ui_egui::data_root::install(root.to_path_buf()),
@@ -203,12 +230,8 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
         report_launch_profile_error(&error);
         std::process::exit(2);
     }
-    if let Err(error) = launch_profile::install(early.profile) {
-        report_launch_profile_error(&error);
-        std::process::exit(2);
-    }
 
-    Some(early.args)
+    Some(forwarded_args(&early))
 }
 
 /// Where this launch keeps its window layout and settings: the private profile for a Nightly,
@@ -222,55 +245,121 @@ fn persistence_path() -> Option<std::path::PathBuf> {
         .or_else(|| std::env::var_os("MATERIALCRAFT_DATA_DIR").filter(|v| !v.is_empty()).map(|dir| std::path::PathBuf::from(dir).join("app.ron")))
 }
 
+/// Where this launch keeps its settings document, by the same rules as [`persistence_path`]: the private profile for
+/// a Nightly, memory for a scripted run, the redirected data folder, else the platform's settings folder.
+fn settings_location() -> craft_settings::Location {
+    use craft_settings::Location;
+    if launch_profile::current().is_nightly() {
+        return materialcraft_ui_egui::data_root::sub("settings").map_or(Location::Memory, Location::Dir);
+    }
+    if std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some() {
+        return Location::Memory;
+    }
+    std::env::var_os("MATERIALCRAFT_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .map_or(Location::Auto, |dir| Location::Dir(std::path::PathBuf::from(dir).join("settings")))
+}
+
+/// Agents in the open window: while agents may use MaterialCraft (with the suite's `AI-MCP` flag the
+/// ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Let AI agents use this window),
+/// the agent link serves the control channel for `materialcraft-cli mcp` and publishes
+/// `agent-connection.json` in the settings folder `dir` (`materialcraft_ui_egui::agents`), with the
+/// agent settings Edit › Preferences › AI Agents saves there. `--control` manages its own server for
+/// the whole run instead.
+fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<u16>) -> materialcraft_ui_egui::agents::Agents {
+    use materialcraft_automation::agents::{LAUNCHER_APP_ID, read_settings, write_settings};
+    // A file a crashed (or, on macOS, quit) launch left behind names a port nothing serves.
+    if let Some(dir) = &dir {
+        craft_control::agents::remove_stale_connection(dir);
+    }
+    let wake = ctx.clone();
+    let switch = craft_control::agents::AgentSwitch::watch(LAUNCHER_APP_ID, move || wake.request_repaint());
+    let settings = dir.as_deref().map(read_settings).unwrap_or_default();
+    let save_dir = dir.clone();
+    let save: materialcraft_ui_egui::agents::SaveFn = Box::new(move |settings| match &save_dir {
+        Some(dir) => write_settings(dir, settings),
+        None => Err("MaterialCraft has no settings folder, so the agent settings can't be saved".into()),
+    });
+    let agents = materialcraft_ui_egui::agents::Agents::new(dir, version(), switch, settings, save);
+    match control {
+        Some(port) => agents.launched_with_control(port),
+        None => agents,
+    }
+}
+
 fn main() {
     let Some(arguments) = prepare_launch() else { return };
+
     let nightly = launch_profile::current().is_nightly();
 
-    // Windows: the update helper is a copy of this program started with `--finish-update`.
+    // On Windows the updater restarts this binary with `--finish-update`
     #[cfg(windows)]
     if !nightly && let Some(result) = craft_update::self_update::finish(&materialcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>()) {
         std::process::exit(i32::from(result.is_err()));
     }
-    // The Launcher protocol's own tokens are consumed here, so parse what it left.
+
+    // Launch preparation already consumed the Launcher protocol's arguments
     let args = match parse_args(&arguments) {
-        Ok(Some(a)) => a,
+        Ok(Some(parsed)) => parsed,
         Ok(None) => return,
-        Err(e) => {
-            eprintln!("materialcraft: {e}");
+        Err(error) => {
+            eprintln!("materialcraft: {error}");
             std::process::exit(2);
         }
     };
 
-    let prev = std::panic::take_hook();
+    let previous_panic_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         eprintln!("materialcraft: internal error: {info}");
-        prev(info);
+        previous_panic_hook(info);
     }));
+
     let session = initial_session(&args);
-    let window_frame = materialcraft_ui_egui::framework::decide_frame();
-    let mut viewport = craft_window::policy::apply(
+
+    use craft_window::policy;
+    let window_frame = policy::decide_for(craft_window::Prefix::new("MATERIALCRAFT"), policy::Backend::from_env(), policy::TitleBarPref::Integrated);
+    let mut viewport = policy::apply(
         egui::ViewportBuilder::default().with_title(os_window::name_for(os_window::identity())).with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE),
         &window_frame.frame,
     );
-    // Stable keeps eframe's implicit app id, so its saved layout stays where it is; a Nightly
-    // carries its own id so docks, compositor rules and the taskbar list it separately.
+
+    // Keep the stable layout under its existing app ID
+    // Give Nightly its own dock, compositor and taskbar identity
     if nightly {
         viewport = viewport.with_app_id(os_window::app_id());
     }
-    if let Some(i) = icon() {
-        viewport = viewport.with_icon(i);
+    if let Some(icon) = icon() {
+        viewport = viewport.with_icon(icon);
     }
-    // Scripted runs (agents, tests) set MATERIALCRAFT_NO_PREFS so they neither read nor overwrite the user's saved layout and settings: state goes to a throwaway file
+
+    // Scripted runs with MATERIALCRAFT_NO_PREFS use temporary settings and layout files
     let persistence_path = persistence_path();
+
+    // Look up legacy eframe settings by the old window name
+    let legacy_settings = persistence_path.clone().or_else(|| eframe::storage_dir(os_window::name_for(os_window::identity())).map(|dir| dir.join("app.ron")));
+    let start = materialcraft_ui_egui::StartOptions { frame: Some(window_frame), settings: settings_location(), legacy_settings };
     let control = args.control;
-    // Throwaway preferences are MATERIALCRAFT_NO_PREFS, not "a persistence path exists": a stable
-    // run that only redirects MATERIALCRAFT_DATA_DIR keeps its storage and its update prompt.
+
+    // Redirecting MATERIALCRAFT_DATA_DIR still permits update checks and persistent settings
     let throwaway_prefs = std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some();
     let startup_update_check = !nightly && checks_for_updates_at_start(control, throwaway_prefs);
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
 
-    // After the primary claim, before entering the window loop. No document names, paths or
-    // diagnostic payload is collected.
+    // Only a regular stable run uses the Launcher's agent setting
+    let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
+    let mut options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
+
+    // The material worker shares the presentation device and its buffer limits
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        let original = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = original(adapter);
+            materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter);
+            descriptor
+        });
+    }
+
+    // Start the Nightly health record after claiming the primary instance
+    // Keep document names, paths and diagnostic payloads out of this record
     let (nightly_session, session_health_warning) =
         match nightly_session::Session::begin_with_health(launch_profile::current().root(), BUILT_VERSION, (!BUILD_SHA.is_empty()).then_some(BUILD_SHA)) {
             Ok(state) => state,
@@ -281,33 +370,34 @@ fn main() {
         };
     let previous_nightly_unclean = nightly_session.as_ref().is_some_and(nightly_session::Session::previous_unclean);
     let shared_session: nightly_session::Shared = std::sync::Arc::new(std::sync::Mutex::new(nightly_session));
-    // Set once a window has posted the interruption notice; until then the record must survive.
+
+    // Retain the prior interruption record until the app posts its notice
     let unclean_notice_shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exit_session = shared_session.clone();
     let exit_notice = unclean_notice_shown.clone();
 
-    let r = eframe::run_native(
+    let run_result = eframe::run_native(
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
-            materialcraft_ui_egui::framework::install(&cc.egui_ctx, window_frame)?;
-            let mut app = MaterialCraftApp::new(cc, session);
+            let mut app = MaterialCraftApp::new(cc, session, start);
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();
-            // macOS quits inside AppKit's terminate, so the record is finished from the exit hook.
+
+            // AppKit can terminate the process before run_native returns
             let hook_session = exit_session.clone();
             let hook_notice = exit_notice.clone();
             app.at_exit = Some(Box::new(move || {
                 nightly_session::finish_once(&hook_session, hook_notice.load(std::sync::atomic::Ordering::Relaxed));
             }));
-            // Called from the creator: winit installs its default menu before this runs. On error winit's menu stays, whose Quit does not ask
-            #[cfg(target_os = "macos")]
-            if let Err(error) = craft_menu::mac::install_app_menu(&cc.egui_ctx, os_window::name_for(os_window::identity())) {
-                log::warn!("could not install the app menu: {error}");
-            }
+
             app.set_startup_update_check(startup_update_check);
-            if let Some(port) = control {
-                app.control = Some(control_server::start(port, cc.egui_ctx.clone()));
+            if let Some((requests, listening)) = control.and_then(|port| control_server::start(port, cc.egui_ctx.clone())) {
+                app.control = Some(craft_automation::ControlChannel::new(requests));
+                app.control_listener = Some(listening);
+            }
+            if let Some(dir) = agents_dir {
+                app.agents = Some(agents(&cc.egui_ctx, dir, control));
             }
             if previous_nightly_unclean || session_health_warning {
                 let message = if previous_nightly_unclean {
@@ -318,16 +408,18 @@ fn main() {
                 app.toast(message, false);
                 exit_notice.store(previous_nightly_unclean, std::sync::atomic::Ordering::Relaxed);
             }
-            Ok(Box::new(app))
+
+            Ok(Box::new(app.with_display_loss_recovery(|message| {
+                let _ = rfd::MessageDialog::new().set_title("MaterialCraft").set_description(message).set_level(rfd::MessageLevel::Error).show();
+            })))
         }),
     );
-    // This is a controlled return: a handled startup error is not an abnormal exit. The exit hook
-    // normally already finished the record; this covers a start that created no window.
+
+    // A handled startup failure can return without creating a window or calling the exit hook
     nightly_session::finish_once(&shared_session, unclean_notice_shown.load(std::sync::atomic::Ordering::Relaxed));
-    if let Err(e) = r {
-        eprintln!("materialcraft: {e}");
-        // Say why instead of exiting silently (`start_failure`).
-        start_failure::report(&e);
+    if let Err(error) = run_result {
+        eprintln!("materialcraft: {error}");
+        start_failure::report(&error);
         std::process::exit(1);
     }
 }
@@ -335,6 +427,38 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_bundles_keep_their_own_icon_and_standalone_runs_leave_a_margin() {
+        use std::path::Path;
+        let bundled = Path::new("/Applications/MaterialCraft Nightly.app/Contents/MacOS/materialcraft");
+        let standalone = Path::new("target/release/materialcraft");
+
+        for nightly in [false, true] {
+            let bundle = window_icon(true, Some(bundled), nightly).unwrap();
+            let dock = window_icon(true, Some(standalone), nightly).unwrap();
+            let desktop = window_icon(false, Some(bundled), nightly).unwrap();
+
+            assert!(bundle.is_empty(), "eframe must leave the bundle icon in place");
+            let opaque_span = |icon: &egui::IconData| {
+                let middle = icon.rgba.chunks_exact(icon.width as usize * 4).nth(icon.height as usize / 2).unwrap();
+                let mut pixels = middle.as_chunks::<4>().0.iter();
+                let left = pixels.position(|pixel| pixel[3] > 0).unwrap();
+                let right = pixels.rev().position(|pixel| pixel[3] > 0).unwrap();
+                assert_eq!(left, right, "the icon stays centred");
+                icon.width as usize - left - right
+            };
+            assert!(opaque_span(&dock) < dock.width as usize);
+            assert_eq!(opaque_span(&desktop), desktop.width as usize);
+        }
+    }
+
+    /// `materialcraft-cli mcp` finds the window's connection file in the folder the app keeps its
+    /// settings in; it looks it up without eframe, so the two must name the same folder.
+    #[test]
+    fn the_cli_looks_for_agents_in_the_apps_settings_folder() {
+        assert_eq!(materialcraft_automation::agents::stable_settings_dir(), eframe::storage_dir(os_window::name_for(os_window::LaunchIdentity::Stable)));
+    }
 
     /// A caller-written `--` separates files; it never becomes one, however many arrive.
     #[test]
@@ -351,28 +475,54 @@ mod tests {
         assert!(parse_args(&args(&["--unknown"])).is_err());
     }
 
+    /// Launcher-forwarded files cross `parse_startup` into `parse_args` with their `--`
+    /// boundary intact, so the first file wins and leading-dash names are opened as paths.
+    #[test]
+    fn launcher_forwarded_files_keep_their_separator_into_parse_args() {
+        let args = |values: &[&str]| values.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let nightly = build_flavor::BuildFlavor::NightlyV1;
+        let root = if cfg!(windows) { r"C:\nightly-data\profiles\materialcraft" } else { "/nightly-data/profiles/materialcraft" };
+
+        let argv = craft_nightly::launch_arguments(std::path::Path::new(root), &args(&["first.sbs", "second.sbs"]));
+        let launch = launch_profile::parse_startup(nightly, argv).expect("launcher startup");
+        let parsed = parse_args(&forwarded_args(&launch)).expect("first file wins").expect("startup");
+        assert_eq!(parsed.file.as_deref(), Some("first.sbs"));
+        assert_eq!(parsed.control, None);
+
+        for leading_dash in ["-graph.sbs", "--unknown"] {
+            let argv = craft_nightly::launch_arguments(std::path::Path::new(root), &args(&[leading_dash]));
+            let launch = launch_profile::parse_startup(nightly, argv).expect("launcher startup");
+            let parsed = parse_args(&forwarded_args(&launch)).expect("leading-dash file path").expect("startup");
+            assert_eq!(parsed.file.as_deref(), Some(leading_dash));
+            assert_eq!(parsed.control, None);
+        }
+
+        // Direct launches without `--` still reject unknown options.
+        let direct = launch_profile::parse_startup(nightly, args(&["--unknown"])).expect("direct startup");
+        assert!(parse_args(&forwarded_args(&direct)).is_err());
+    }
+
     /// The one line every packaging script and workflow compares, in both accepted forms.
     #[test]
     fn a_nightly_answers_plain_and_launcher_version_queries() {
         let args = |values: &[&str]| values.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
         let nightly = build_flavor::BuildFlavor::NightlyV1;
-        assert!(early_version_query(nightly, &args(&["--version"])));
-        assert!(early_version_query(nightly, &args(&["-V"])));
+        assert!(launch_profile::parse_startup(nightly, args(&["--version"])).unwrap().is_version_query());
+        assert!(launch_profile::parse_startup(nightly, args(&["-V"])).unwrap().is_version_query());
         // A profile root is an absolute path on its own platform; `/...` is not absolute on Windows.
         let root = if cfg!(windows) { r"C:\nightly-data\profiles\materialcraft" } else { "/nightly-data/profiles/materialcraft" };
         let launcher = args(&["--launch-profile", "nightly-v1", "--profile-root", root]);
         for flag in ["--version", "-V"] {
             let mut argv = launcher.clone();
             argv.push(flag.into());
-            assert!(early_version_query(nightly, &argv), "{flag}");
+            assert!(launch_profile::parse_startup(nightly, argv).unwrap().is_version_query(), "{flag}");
         }
-        // Everything else keeps the ordinary startup: another build channel, a file named
-        // `--version`, an incomplete protocol, and the option that only looks like a query.
-        assert!(!early_version_query(build_flavor::BuildFlavor::Stable, &args(&["--version"])));
-        assert!(!early_version_query(nightly, &args(&["--", "--version"])));
-        assert!(!early_version_query(nightly, &args(&["--version", "graph.sbs"])));
-        assert!(!early_version_query(nightly, &args(&["--launch-profile", "nightly-v1", "--version"])));
-        assert!(!early_version_query(nightly, &[]));
+        // Everything else keeps the ordinary startup: a file named `--version`, an incomplete
+        // protocol, and options that only look like a query.
+        assert!(!launch_profile::parse_startup(nightly, args(&["--", "--version"])).unwrap().is_version_query());
+        assert!(!launch_profile::parse_startup(nightly, args(&["--version", "graph.sbs"])).unwrap().is_version_query());
+        assert!(launch_profile::parse_startup(nightly, args(&["--launch-profile", "nightly-v1", "--version"])).is_err());
+        assert!(!launch_profile::parse_startup(nightly, args(&[])).unwrap().is_version_query());
     }
 
     #[test]

@@ -27,7 +27,7 @@ impl FrameContents {
     }
 
     pub fn translate(&self, graph: &mut Graph, offset: [f32; 2]) {
-        let translate = |position: [f32; 2]| crate::graph_grid::snap_position([position[0] + offset[0], position[1] + offset[1]], false);
+        let translate = |position: [f32; 2]| crate::graph_grid::snap_position([position[0] + offset[0], position[1] + offset[1]], None);
         if let Some(function) = &mut graph.function {
             for node in function.nodes.iter_mut().filter(|node| self.function_nodes.contains(&node.id)) {
                 node.pos = translate(node.pos);

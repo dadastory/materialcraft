@@ -1,51 +1,81 @@
 //! The scene browser beside the 3D view: what the scene holds. A click on the mesh selects it, a
 //! click on anything else shows it in the Properties panel
 
+use craft_behavior::{DisplayOrder, IconId, ItemSource, Selection};
+use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, RowHeight, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::display::Text;
+use craft_ui::layout_components::Stack;
+use craft_ui::list::{List, ListRow};
+use craft_ui::style::TypeRole;
 use egui::Ui;
-use egui_phosphor::regular as icon;
 
 use super::Subject;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-use crate::theme::Tokens;
 
-/// Width of the browser, when the view is wide enough to keep showing the mesh beside it
-pub(super) const WIDTH: f32 = 176.0;
-const ROW_HEIGHT: f32 = 20.0;
+/// The number of rows of the scene: the mesh, the material, three lights, the camera and the environment.
+const ROWS: usize = 7;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let tokens = Tokens::get(ui.ctx());
-    ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.panel);
-    ui.add_space(4.0);
-    ui.label(crate::theme::caption(tr("Scene")));
+/// The scene's rows, keyed by position.
+struct Rows;
 
-    let inspected = super::inspected(app);
-    let shader = tr(app.session.view3d.shader.label());
-    if row(ui, icon::CUBE, &super::scene_label(app), app.view3d.selected) {
-        app.view3d.selected = !app.view3d.selected;
+impl DisplayOrder<usize> for Rows {
+    fn len(&self) -> usize {
+        ROWS
     }
-    if row(ui, icon::PALETTE, &format!("{} ({shader})", tr("Default")), inspected == Some(Subject::Material)) {
-        super::inspect(app, Subject::Material);
+
+    fn key(&self, at: usize) -> usize {
+        at
     }
-    for light in ["Ambient Light", "Point Light 1", "Point Light 2"] {
-        if row(ui, icon::LIGHTBULB, tr(light), inspected == Some(Subject::Lights)) {
-            super::inspect(app, Subject::Lights);
-        }
-    }
-    if row(ui, icon::VIDEO_CAMERA, tr("Camera"), inspected == Some(Subject::Camera)) {
-        super::inspect(app, Subject::Camera);
-    }
-    if row(ui, icon::GLOBE_HEMISPHERE_WEST, tr("Environment"), inspected == Some(Subject::Environment)) {
-        super::inspect(app, Subject::Environment);
+
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < ROWS).then_some(*key)
     }
 }
 
-/// One entry of the scene: its icon and name. Returns true when it was clicked
-fn row(ui: &mut Ui, icon: &str, name: &str, selected: bool) -> bool {
-    let button = egui::Button::selectable(selected, format!("{icon}  {name}")).truncate();
-    let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center).with_main_justify(true).with_main_align(egui::Align::LEFT), |ui| {
-        ui.add(button).clicked()
-    })
-    .inner
+impl ItemSource<usize> for Rows {}
+
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let inspected = super::inspected(app);
+    let shader = tr(app.session.view3d.shader.label());
+    // Icon, name and the part a click shows in the Properties panel; the mesh has none, a click selects it.
+    let rows: [(&'static str, String, Option<Subject>); ROWS] = [
+        ("cube", super::scene_label(app), None),
+        ("palette", format!("{} ({shader})", tr("Default")), Some(Subject::Material)),
+        ("lightbulb", tr("Ambient Light").to_string(), Some(Subject::Lights)),
+        ("lightbulb", tr("Point Light 1").to_string(), Some(Subject::Lights)),
+        ("lightbulb", tr("Point Light 2").to_string(), Some(Subject::Lights)),
+        ("video-camera", tr("Camera").to_string(), Some(Subject::Camera)),
+        ("globe-hemisphere-west", tr("Environment").to_string(), Some(Subject::Environment)),
+    ];
+    let selected: Vec<usize> = (0..ROWS)
+        .filter(|&at| match rows[at].2 {
+            None => app.view3d.selected,
+            Some(subject) => inspected == Some(subject),
+        })
+        .collect();
+
+    let selection = Selection::new(selected, None, None);
+    let mut activated = Vec::new();
+    let _ = Stack::new().show(ui, |ui, _| {
+        Text::new(tr("Scene")).role(TypeRole::Caption).show(ui);
+        let out = List::<usize>::new("Scene")
+            .select(SelectMode::Multi)
+            .activate(ActivateOn::Click)
+            .row_height(RowHeight::Text)
+            .selection(Bind::given(selection.clone()))
+            .show_items(ui, &Rows, &mut |key, _| ListRow::new(rows[*key].1.clone()).icon(IconId::new(rows[*key].0).into()));
+        for event in &out.events {
+            if let CollectionEvent::Activate(key) = event {
+                activated.push(*key);
+            }
+        }
+    });
+
+    for key in activated {
+        match rows[key].2 {
+            None => app.view3d.selected = !app.view3d.selected,
+            Some(subject) => super::inspect(app, subject),
+        }
+    }
 }

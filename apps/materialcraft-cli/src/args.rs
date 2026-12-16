@@ -7,17 +7,24 @@ use std::str::FromStr;
 
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, FromArgMatches, Parser, Subcommand, ValueEnum};
+use materialcraft_automation::agents::WhenAppClosed;
 use serde_json::{Value, json};
 
-/// The end of `--help` of every command.
-const EXIT_STATUS: &str = "Exit status:\n  0  success\n  1  a command failed\n  2  usage error\n\nA process ended by a signal exits 128 + the signal number (130 for Ctrl-C), as in the shell.";
+/// The end of the top-level `--help`: how single commands and batches cook, then the exit status.
+const AFTER_HELP: &str = concat!(
+    "Single commands cook on the CPU by default. Batches and servers select eligible GPU filters automatically.\n",
+    "Set MATERIALCRAFT_COMPUTE=auto to enable automatic selection for one command, gpu to prefer eligible GPU\n",
+    "filters even on smaller jobs, or cpu to force CPU cooking.\n\n",
+    "Exit status:\n  0  success\n  1  a command failed\n  2  usage error\n\n",
+    "A process ended by a signal exits 128 + the signal number (130 for Ctrl-C), as in the shell.",
+);
 
 const INPUTS: &str =
     "An <INPUT> is an .sbs, .mcraft or .mcmat file, or `sample` (the built-in atomic sample). Packages save as native SBS. See docs/control-protocol.md.";
 
 /// Headless MaterialCraft
 #[derive(Parser, Debug)]
-#[command(name = "materialcraft-cli", propagate_version = true, arg_required_else_help = true, after_help = EXIT_STATUS)]
+#[command(name = "materialcraft-cli", propagate_version = true, arg_required_else_help = true, after_help = AFTER_HELP)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Command,
@@ -60,9 +67,16 @@ pub(crate) enum Command {
     /// mesh, ambient occlusion and a key light.
     #[command(after_help = INPUTS)]
     Render(RenderArgs),
-    /// MCP server on stdio: headless, or bridged to `materialcraft --control <port>`
+    /// MCP server on stdio, for agents
     ///
-    /// Headless, file access is only below the roots.
+    /// While agents may use MaterialCraft (Edit > Preferences > AI Agents > Let AI agents use this
+    /// window; with the suite's AI-MCP flag, ArtCraft Launcher > Settings > AI agents instead), each
+    /// tool call goes to the open window, found by itself: no port or token to configure. Its files
+    /// are opened and saved only in the agent folders of Edit > Preferences > AI Agents
+    /// (Documents/ArtCraft/Agents/MaterialCraft by default; the roots do not change them, they replace
+    /// them only in a session without a window). While MaterialCraft is closed, that page's choice (or
+    /// --when-closed) decides: open it, work without a window, or report an error. Otherwise, and with
+    /// --headless, a session without a window, with file access only below the roots.
     Mcp(McpArgs),
     /// JSON lines ({"id","method","params"}) on stdio, or on 127.0.0.1:<port> with a token
     Serve(ServeArgs),
@@ -167,10 +181,23 @@ pub(crate) struct BatchArgs {
     pub(crate) script: PathBuf,
 }
 
+/// `new`'s template, one the engine makes.
+fn template(s: &str) -> Result<String, UnknownTemplate> {
+    let known: Vec<&'static str> = materialcraft_engine::samples::TEMPLATES.iter().map(|(id, _)| *id).collect();
+    if known.contains(&s) { Ok(s.to_string()) } else { Err(UnknownTemplate { name: s.to_string(), known }) }
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+#[error("`{name}` is not a template (one of {})", known.join(", "))]
+pub(crate) struct UnknownTemplate {
+    name: String,
+    known: Vec<&'static str>,
+}
+
 #[derive(Args, Debug)]
 pub(crate) struct NewArgs {
-    /// empty, pbr or atomics
-    #[arg(value_name = "TEMPLATE")]
+    /// The template: empty, pbr or atomics
+    #[arg(value_name = "TEMPLATE", value_parser = template)]
     pub(crate) template: String,
     #[arg(value_name = "OUT.SBS")]
     pub(crate) output: PathBuf,
@@ -335,8 +362,8 @@ pub(crate) struct ExportArgs {
     /// A named preset of the material
     #[arg(long, value_name = "NAME")]
     pub(crate) preset: Option<String>,
-    /// Image format
-    #[arg(long, value_name = "EXT", value_parser = ["png", "jpg", "tga", "bmp", "webp", "exr", "hdr"], conflicts_with = "profile")]
+    /// Image format: png, jpg, tga, bmp, webp, exr or hdr (a leading dot and any case are accepted)
+    #[arg(long, value_name = "EXT", value_parser = export_format, conflicts_with = "profile")]
     pub(crate) format: Option<String>,
     /// Bits per channel
     #[arg(long, value_name = "BITS", value_parser = depth)]
@@ -357,6 +384,16 @@ pub(crate) struct ExportArgs {
     #[arg(long, value_name = "UNITS", requires = "profile", value_parser = finite)]
     pub(crate) displacement_scale: Option<f64>,
 }
+
+/// `--format`: the engine's image extensions, spelt as its request accepts them (`.PNG` is `png`).
+fn export_format(s: &str) -> Result<String, BadFormat> {
+    let ext = s.trim_start_matches('.').to_ascii_lowercase();
+    if ["png", "jpg", "tga", "bmp", "webp", "exr", "hdr"].contains(&ext.as_str()) { Ok(ext) } else { Err(BadFormat(s.to_string())) }
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+#[error("`{0}` is not png, jpg, tga, bmp, webp, exr or hdr")]
+pub(crate) struct BadFormat(String);
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 #[error("`{0}` is not 8, 16 or 32")]
@@ -467,15 +504,30 @@ pub(crate) struct RootArgs {
 
 #[derive(Args, Debug)]
 pub(crate) struct McpArgs {
-    /// Bridge to a running app's control port instead of a headless session
-    #[arg(long, value_name = "PORT")]
+    /// Drive an app started with `materialcraft --control <PORT>`. Deprecated: goes away in the next release
+    #[arg(long, value_name = "PORT", conflicts_with_all = ["headless", "when_closed"])]
     pub(crate) bridge: Option<u16>,
-    /// The app's control token (MATERIALCRAFT_CONTROL_TOKEN; else the file the app wrote)
-    #[arg(long, value_name = "TOKEN", env = "MATERIALCRAFT_CONTROL_TOKEN", hide_env_values = true, requires = "bridge")]
+    /// With --bridge: the app's control token (else MATERIALCRAFT_CONTROL_TOKEN, else the file the app wrote)
+    #[arg(long, value_name = "TOKEN", requires = "bridge")]
     pub(crate) token: Option<String>,
+    /// A session without a window, with file access only below the roots
+    #[arg(long, conflicts_with = "when_closed")]
+    pub(crate) headless: bool,
+    /// While MaterialCraft is closed: launch, headless or error (else the choice in its preferences)
+    #[arg(long, value_name = "CHOICE", value_parser = when_closed)]
+    pub(crate) when_closed: Option<String>,
     #[command(flatten)]
     pub(crate) roots: RootArgs,
 }
+
+/// `--when-closed`: one of the three choices, kept as the text the engine's parser reads.
+fn when_closed(s: &str) -> Result<String, BadWhenClosed> {
+    if WhenAppClosed::parse(s).is_some() { Ok(s.to_string()) } else { Err(BadWhenClosed(s.to_string())) }
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+#[error("`{0}` is not launch, headless or error")]
+pub(crate) struct BadWhenClosed(String);
 
 #[derive(Args, Debug)]
 pub(crate) struct ServeArgs {
@@ -495,6 +547,10 @@ pub(crate) enum UsageError {
     InPlaceNotUsed,
     #[error("{flag} is for a headless server, and --bridge connects to an app")]
     RootsWithBridge { flag: &'static str },
+    #[error("headless MCP requires both --automation-read-root and --automation-write-root")]
+    HeadlessRootsMissing,
+    #[error("--displacement-scale scales MaterialX displacement: pass --profile materialx with it")]
+    DisplacementNeedsMaterialx,
 }
 
 impl UsageError {
@@ -517,22 +573,44 @@ fn would_replace(output: &'static str, input: &'static str, to: &Path, from: &Pa
     if same_file(to, from) { Err(UsageError::WouldReplace { output, input, path: to.to_owned(), in_place_helps }) } else { Ok(()) }
 }
 
+/// The file `rule` makes of `path`, as the engine writes it: `package_path` adds `.sbs` (or keeps
+/// `.sbs`/`.mcraft`), a publish adds `.mcmat`. A path that isn't Unicode is left as given.
+fn destination(path: &Path, rule: fn(&str) -> String) -> PathBuf {
+    path.to_str().map_or_else(|| path.to_owned(), |text| PathBuf::from(rule(text)))
+}
+
+/// `publish` writes `<OUT>.mcmat` unless it already ends in `.mcmat` (`Headless::export_material`).
+fn published_path(text: &str) -> String {
+    if text.to_ascii_lowercase().ends_with(".mcmat") { text.to_string() } else { format!("{text}.mcmat") }
+}
+
 impl Command {
     /// The checks clap can't express: what would replace what, and flags the mode doesn't use.
     fn check(&self) -> Result<(), (&'static str, UsageError)> {
         match self {
             Command::Run(a) => match (&a.output, a.in_place) {
-                (Some(out), false) => would_replace("-o", "<INPUT>", out, &a.input, true).map_err(|e| ("run", e)),
-                (Some(out), true) if !same_file(out, &a.input) => Err(("run", UsageError::InPlaceNotUsed)),
+                (Some(out), false) => {
+                    would_replace("-o", "<INPUT>", &destination(out, materialcraft_engine::file_cmds::package_path), &a.input, true).map_err(|e| ("run", e))
+                }
+                (Some(out), true) if !same_file(&destination(out, materialcraft_engine::file_cmds::package_path), &a.input) => {
+                    Err(("run", UsageError::InPlaceNotUsed))
+                }
                 _ => Ok(()),
             },
-            Command::Publish(a) => would_replace("<OUT.MCMAT>", "<PROJECT>", &a.output, &a.input, false).map_err(|e| ("publish", e)),
+            Command::Publish(a) => would_replace("<OUT.MCMAT>", "<PROJECT>", &a.output, &a.input, false)
+                .and_then(|()| would_replace("<OUT.MCMAT>", "<PROJECT>", &destination(&a.output, published_path), &a.input, false))
+                .map_err(|e| ("publish", e)),
+            Command::Export(a) if a.displacement_scale.is_some() && a.profile != Some(Profile::Materialx) => {
+                Err(("export", UsageError::DisplacementNeedsMaterialx))
+            }
             Command::Render(a) => would_replace("<OUT.PNG>", "<INPUT>", &a.output, &a.input, false).map_err(|e| ("render", e)),
             Command::Mcp(a) if a.bridge.is_some() => match (&a.roots.read_root, &a.roots.write_root) {
                 (Some(_), _) => Err(("mcp", UsageError::RootsWithBridge { flag: "--read-root" })),
                 (_, Some(_)) => Err(("mcp", UsageError::RootsWithBridge { flag: "--write-root" })),
                 _ => Ok(()),
             },
+            // A headless server refuses to start without both folders, before anything is served
+            Command::Mcp(a) if a.headless && (a.roots.read_root.is_none() || a.roots.write_root.is_none()) => Err(("mcp", UsageError::HeadlessRootsMissing)),
             _ => Ok(()),
         }
     }

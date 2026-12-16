@@ -34,7 +34,7 @@ fn color(session: &mut Session, channel: &str) -> [f32; 4] {
 #[test]
 fn explicit_assignment_shows_unclassified_output_and_tracks_edits() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     let output = output(&mut session, red, 9);
     session.cook();
@@ -56,7 +56,7 @@ fn explicit_assignment_shows_unclassified_output_and_tracks_edits() {
 #[test]
 fn automatic_outputs_follow_usage_and_do_not_follow_selection() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     let blue = source(&mut session, [0.1, 0.1, 0.8, 1.0]);
     let output = output(&mut session, red, 0);
@@ -72,7 +72,7 @@ fn automatic_outputs_follow_usage_and_do_not_follow_selection() {
 #[test]
 fn graph_application_and_material_reset_preserve_camera_and_scene() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     output(&mut session, red, 0);
     let blue = source(&mut session, [0.1, 0.1, 0.8, 1.0]);
@@ -95,7 +95,7 @@ fn graph_application_and_material_reset_preserve_camera_and_scene() {
 #[test]
 fn assignments_survive_function_editing_and_undo_without_retargeting_node_ids() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     execute(&mut session, "view.3d.assign", &json!({"node": red, "channel": "baseColor"})).unwrap();
     session.cook();
@@ -124,7 +124,7 @@ fn assignments_survive_function_editing_and_undo_without_retargeting_node_ids() 
 #[test]
 fn opening_material_graph_automatically_applies_its_outputs() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     output(&mut session, red, 0);
     execute(&mut session, "file.new", &json!({"template": "empty", "name": "Blue"})).unwrap();
@@ -137,9 +137,36 @@ fn opening_material_graph_automatically_applies_its_outputs() {
 }
 
 #[test]
+fn switching_graphs_never_shows_another_graphs_pixels_while_waiting_for_a_cook() {
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [4; 2];
+    let red = source(&mut session, [1.0, 0.0, 0.0, 1.0]);
+    let port = output(&mut session, red, 0);
+    execute(&mut session, "file.new", &json!({"template": "empty", "name": "Blue"})).unwrap();
+    let blue = source(&mut session, [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(output(&mut session, blue, 0), port);
+    session.cook();
+    assert_eq!(session.view2d_image().unwrap().1.get(0, 0, false), [0.0, 0.0, 1.0, 1.0]);
+
+    execute(&mut session, "graph.open", &json!({"graph": 0})).unwrap();
+    assert!(session.view2d_image().is_none(), "the new graph has not produced a preview");
+    let report = materialcraft_engine::inspect::session(&session, None);
+    assert!(report["graph"]["nodes"].as_array().unwrap().iter().all(|node| node["cooked"].is_null()));
+    session.cook();
+    assert_eq!(session.view2d_image().unwrap().1.get(0, 0, false), [1.0, 0.0, 0.0, 1.0]);
+
+    session.view_outputs_on_open = false;
+    execute(&mut session, "view.3d.assign", &json!({"graph": 1, "node": blue, "channel": "emissive"})).unwrap();
+    session.cook();
+    execute(&mut session, "graph.open", &json!({"graph": 1})).unwrap();
+    assert_eq!(session.view2d_image().unwrap().1.get(0, 0, false), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(session.material_maps().into_iter().find(|(name, _)| *name == "baseColor").unwrap().1.get(0, 0, false), [1.0, 0.0, 0.0, 1.0]);
+}
+
+#[test]
 fn invalid_assignments_are_atomic_including_scalar_instance_outputs() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let image = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     execute(&mut session, "view.3d.assign", &json!({"node": image, "channel": "baseColor"})).unwrap();
     let value = add(&mut session, "input_value", json!({}));
@@ -195,6 +222,13 @@ fn multiple_graph_channels_and_multi_output_instances_use_the_correct_ports() {
 
     assert_eq!(color(&mut session, "baseColor"), [0.1, 0.1, 0.8, 1.0]);
 
+    // The open parent is untouched. Reordering the child interface changes the named output's port index.
+    let parent = session.pkg.graphs[1].weak_snapshot();
+    session.pkg.graphs[0].nodes.swap(1, 3);
+    assert!(std::ptr::eq(parent.as_ptr(), &*session.pkg.graphs[1]));
+    assert_eq!(color(&mut session, "baseColor"), [0.1, 0.1, 0.8, 1.0]);
+    session.pkg.graphs[0].nodes.swap(1, 3);
+
     let key = session.material_key();
     execute(&mut session, "view.3d.assign", &json!({"node": instance, "port": 0, "channel": "baseColor"})).unwrap();
 
@@ -249,7 +283,7 @@ fn diffuse_usage_previews_as_base_color_and_unknown_usages_stay_unassigned() {
     use materialcraft_engine::core::ComponentUsage;
 
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let red = source(&mut session, [0.8, 0.1, 0.1, 1.0]);
     let output = output(&mut session, red, ComponentUsage::index("diffuse"));
     assert_eq!(color(&mut session, "baseColor"), [0.8, 0.1, 0.1, 1.0]);

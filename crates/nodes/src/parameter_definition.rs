@@ -17,3 +17,11 @@ pub struct ParameterDefinition {
     /// The name of a package resource (bitmap / SVG)
     pub resource: bool,
 }
+
+impl ParameterDefinition {
+    /// Bounds for numeric controls with a finite slider range.
+    pub fn hard_limits(&self) -> (f32, f32) {
+        let margin = crate::parameter::HARD_SPAN * (self.max - self.min);
+        (self.min - margin, self.max + margin)
+    }
+}

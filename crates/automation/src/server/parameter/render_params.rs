@@ -25,7 +25,7 @@ pub struct RenderParams {
     /// 2D: the output port index
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u32>,
-    /// Cook at the full graph size instead of the preview size
+    /// Accepted for compatibility. Rendering always cooks at the authored graph dimensions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<bool>,
     /// 3D: UV repeats of the material on the scene for this render only

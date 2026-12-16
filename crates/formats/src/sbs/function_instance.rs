@@ -1,5 +1,5 @@
 use super::{
-    constant::SELF_DEPENDENCY,
+    constant::{SELF_DEPENDENCY, SELF_DEPENDENCY_UID},
     sbs_writer::SbsWriter,
     xml::{child_element, child_value, children_named, xml_escape},
 };
@@ -14,15 +14,11 @@ pub(super) fn read(element: XmlNode<'_, '_>, value: Option<&Value>, type_code: u
     let inputs: Vec<_> = child_element(element, "materialcraftInterface")
         .into_iter()
         .flat_map(|interface| children_named(interface, "input"))
-        .take(4097)
         .map(|port| GraphPort {
             identifier: child_value(port, "identifier").unwrap_or("").into(),
             type_code: child_value(port, "type").and_then(|value| value.parse().ok()).unwrap_or(0),
         })
         .collect();
-    if inputs.len() > 4096 {
-        return Err("Function instance exceeds the 4096-input limit".into());
-    }
     let names: std::collections::BTreeSet<_> = inputs.iter().map(|port| &port.identifier).collect();
     if names.len() != inputs.len() {
         return Err("Duplicate Function input identifiers".into());
@@ -64,11 +60,9 @@ fn source_reference(element: XmlNode<'_, '_>, reference: &str) -> Result<(String
 }
 
 pub(super) fn write(instance: &GraphInstance, writer: &mut SbsWriter) -> String {
-    let reference = if instance.package.is_empty() {
-        format!("pkg:///{}", instance.graph)
-    } else {
-        format!("pkg:///{}?dependency={}", instance.graph, writer.external_package_uid(&instance.package))
-    };
+    // Another open package can contain a function with the same path.
+    let dependency = if instance.package.is_empty() { SELF_DEPENDENCY_UID } else { writer.external_package_uid(&instance.package) };
+    let reference = format!("pkg:///{}?dependency={dependency}", instance.graph);
     let mut xml = format!(
         "<funcDatas><funcData><name v=\"instance\"/><constantValue><constantValueString v=\"{}\"/></constantValue></funcData></funcDatas>",
         xml_escape(&reference)

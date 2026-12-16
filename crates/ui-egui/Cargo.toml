@@ -11,37 +11,70 @@ workspace = true
 [dependencies]
 materialcraft-engine = { workspace = true }
 materialcraft-render = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence"] }
+# egui's default fonts: on desktop from egui; the web build uses craft-ui's deflated copies (`theme::font_definitions`).
+eframe = { workspace = true, features = ["wgpu", "persistence"] }
 egui = { workspace = true }
 craft-ui = { workspace = true }
+craft-keymap = { workspace = true }
 craft-behavior = { workspace = true }
 craft-host = { workspace = true }
-craft-theme = { workspace = true }
 craft-i18n = { workspace = true }
+craft-settings = { workspace = true }
+craft-theme = { workspace = true }
+craft-tracked = { workspace = true }
+craft-menu = { workspace = true }
+craft-platform = { workspace = true }
+craft-automation = { workspace = true, features = ["ui"] }
+craft-imaging = { workspace = true, features = ["ui"] }
+craft-color-ui = { workspace = true, features = ["ui"] }
 craft-window = { workspace = true, features = ["ui"] }
-craft-keymap = { workspace = true, features = ["egui"] }
 egui-phosphor = { version = "0.14", features = ["regular"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# eframe's old storage file (settings::eframe_legacy).
+ron = { workspace = true }
 log = { workspace = true }
 base64 = "0.22"
 image = { workspace = true }
-zip = { workspace = true }
+craft-zip = { workspace = true }
+
+# The close guard runs in the browser build too (unsaved.rs).
+craft-quit = { workspace = true, features = ["ui"] }
+
+[build-dependencies]
+serde_json.workspace = true
+toml = "1"
+craft-i18n-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { workspace = true, features = ["default_fonts"] }
+egui = { workspace = true, features = ["default_fonts"] }
 craft-atomic = { workspace = true }
 craft-png = { workspace = true }
 sha2 = { workspace = true }
-sys-locale = "0.3"
 craft-update = { workspace = true }
-craft-dialogs = { workspace = true }
+# The Host's file service uses these native panels, pumped on the UI thread each pass.
+craft-dialogs = { workspace = true, features = ["ui"] }
+# Agents in the open window: the agent link (control server, token, connection file), the launcher's
+# switch and the AI Agents page of Preferences (agents.rs); the agent folders and the file tools' code
+# the window runs agent requests with. The web build has no control server.
+craft-automation = { workspace = true, features = ["ui", "agents"] }
+craft-control = { workspace = true, features = ["agents"] }
+materialcraft-automation = { workspace = true }
 
 # Browser file I/O (web_files.rs): async pickers and Blob downloads.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 craft-platform = { workspace = true, features = ["browser"] }
-rfd = { workspace = true }
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Navigator"] }
+
+[dev-dependencies]
+craft-ui = { workspace = true, features = ["testing"] }
+# The in-memory settings files (settings.rs tests).
+craft-settings = { workspace = true, features = ["testing"] }
+# Archive samples and an independent reader for the archive and download tests.
+craft-zip = { workspace = true, features = ["test-support"] }
+zip = { workspace = true }
 
 # winit needs a window system on Linux, so the crate's own tests build with X11.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -49,3 +82,8 @@ tempfile = "3"
 eframe = { workspace = true, features = ["x11"] }
 # Offscreen renders of the real UI (tests/snapshot.rs).
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot", "eframe"] }
+# A compute device for the resident 2D view picture tests (view2d/device_display.rs).
+craft-gpu-device = { workspace = true }
+materialcraft-render = { workspace = true, features = ["test-support"] }
+# Simulate display-device teardown without a physical adapter
+wgpu = { workspace = true, features = ["noop"] }

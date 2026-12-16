@@ -90,6 +90,16 @@ pub fn cook(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>) -> Resul
 
 /// Encode every file before the caller writes to its destination. Paths in the report are relative.
 pub fn export(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>) -> Result<(Vec<Exported>, J)> {
+    let mut files = Vec::new();
+    let report = export_to(s, p, read, &mut |file| {
+        files.push(file);
+        Ok(())
+    })?;
+    Ok((files, report))
+}
+
+/// Encode one complete output at a time. File destinations stage the outputs until the report succeeds.
+pub fn export_to(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>, emit: &mut dyn FnMut(Exported) -> Result<()>) -> Result<J> {
     let option = |key| p.get(key).filter(|value| !value.is_null());
     let request = ExportRequest::from_params(s, p)?;
     let graph = s.pkg.graph(request.graph)?;
@@ -104,8 +114,9 @@ pub fn export(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>) -> Res
             }
 
             let options = MaterialOptions::from_params(graph, p, read)?;
-            let cooked = options.cook(s, request.graph, selected, None)?;
-            return Ok((crate::file_cmds::encode_outputs(graph, &cooked, &request)?, json!({})));
+            let cooked = options.cook_outputs(s, request.graph, selected)?;
+            crate::file_cmds::encode_outputs(graph, &cooked, &request, emit)?;
+            return Ok(json!({"gpuOperations": cooked.gpu_work.operations, "gpuDispatches": cooked.gpu_work.dispatches}));
         }
     };
 
@@ -128,8 +139,8 @@ pub fn export(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>) -> Res
     };
 
     let options = MaterialOptions::from_params(graph, p, read)?;
-    let cooked = options.cook(s, request.graph, selected, None)?;
-    let (files, mut report) = encode_maps(graph, &cooked, &request, materialx, scale, normal_y_down)?;
+    let cooked = options.cook_outputs(s, request.graph, selected)?;
+    let mut report = encode_maps(graph, &cooked, &request, materialx, scale, normal_y_down, emit)?;
 
     // Report the same graph selected by the legacy numeric coercion
     let mut interface = info(s, &json!({"graph": request.graph}))?;
@@ -141,8 +152,10 @@ pub fn export(s: &Session, p: &J, read: impl Fn(&str) -> Result<Vec<u8>>) -> Res
         }
     }
 
+    report["gpuOperations"] = json!(cooked.gpu_work.operations);
+    report["gpuDispatches"] = json!(cooked.gpu_work.dispatches);
     report["material"] = interface;
-    Ok((files, report))
+    Ok(report)
 }
 
 fn shader_input(usage: &str) -> Option<&'static str> {
@@ -192,9 +205,9 @@ fn encode_maps(
     materialx: bool,
     scale: f32,
     source_y_down: Option<bool>,
-) -> Result<(Vec<Exported>, J)> {
+    emit: &mut dyn FnMut(Exported) -> Result<()>,
+) -> Result<J> {
     let index = GraphIndex::new(graph);
-    let mut files = Vec::new();
     let mut maps = Vec::new();
     let mut textures = Vec::new();
     let mut unmapped = Vec::new();
@@ -263,10 +276,10 @@ fn encode_maps(
                 unmapped.push(identifier);
             }
         }
-        files.push(Exported { file, bytes });
+        emit(Exported { file, bytes })?;
     }
 
-    if files.is_empty() {
+    if maps.is_empty() {
         return Err(bad("file.export", "no connected image outputs were selected"));
     }
 
@@ -276,8 +289,8 @@ fn encode_maps(
         }
 
         let doc = craft_materialx::write_open_pbr(&graph.name, &textures, None);
-        files.push(Exported { file: "material.mtlx".into(), bytes: doc.into_bytes() });
+        emit(Exported { file: "material.mtlx".into(), bytes: doc.into_bytes() })?;
     }
 
-    Ok((files, json!({"maps":maps,"unmapped":unmapped,"normalOrientation":"Y+","displacementScale":scale})))
+    Ok(json!({"maps":maps,"unmapped":unmapped,"normalOrientation":"Y+","displacementScale":scale}))
 }

@@ -10,9 +10,6 @@ pub(crate) fn name(value: &str) -> Result<&str> {
 }
 
 pub(crate) fn validate(path: &str) -> Result<()> {
-    if path.len() > 4096 || path.split('/').count() > 64 {
-        return Err(bad("explorer", "folder paths must be at most 4096 bytes and 64 levels deep"));
-    }
     if !path.is_empty() {
         for component in path.split('/') {
             if name(component)? != component {

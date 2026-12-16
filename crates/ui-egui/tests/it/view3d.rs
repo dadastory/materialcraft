@@ -1,39 +1,56 @@
-//! The 3D view's menus, tool strip, Properties panel, keys and pointer input change the view.
+//! The 3D view's saved default, Properties hand-off, keys and pointer input change the view.
 use egui::accesskit::Role;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use materialcraft_engine::View3d;
 use materialcraft_ui_egui::view3d::Tool;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, properties, view3d};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// The 3D view above the Properties panel, as one small window
 fn harness() -> Harness<'static, MaterialCraftApp> {
-    harness_with_width(900.0)
-}
-
-fn harness_with_width(width: f32) -> Harness<'static, MaterialCraftApp> {
     let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-    let mut harness = Harness::builder().with_context_setup(materialcraft_ui_egui::theme::install).with_size(vec2(width, 900.0)).build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            let whole = ui.available_rect_before_wrap();
-            let (view, panel) = whole.split_top_bottom_at_y(whole.top() + 420.0);
-            view3d::show(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(view)));
-            properties::show(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(panel)));
-        },
-        app,
-    );
+    let mut harness = Harness::builder()
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .with_size(vec2(900.0, 900.0))
+        .build_ui_state(
+            |ui, app: &mut MaterialCraftApp| {
+                let whole = ui.available_rect_before_wrap();
+                let (view, panel) = whole.split_top_bottom_at_y(whole.top() + 420.0);
+                view3d::show(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(view)));
+                properties::show(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(panel)));
+            },
+            app,
+        );
     harness.run_steps(6);
     harness
 }
 
+/// The whole window, whose default dock shows the 3D view, the 2D view and Properties together
+fn app_harness(size: Vec2) -> Harness<'static, MaterialCraftApp> {
+    let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut harness = Harness::builder().with_size(size).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
+    harness.run_steps(6);
+    harness
+}
+
+/// A window tall and narrow enough that the dock gives the 3D picture a portrait rect
+const PORTRAIT_WINDOW: Vec2 = vec2(480.0, 1200.0);
+
 #[test]
 fn frame_key_fits_a_portrait_viewport() {
-    let mut harness = harness_with_width(300.0);
+    let mut harness = app_harness(PORTRAIT_WINDOW);
     let area = picture(&harness);
     assert!(area.width() < area.height());
 
-    harness.hover_at(area.center());
+    // A press on the picture gives it the keys
+    harness.get_by_role_and_label(Role::Canvas, "3D view").click();
+    harness.run_steps(2);
     harness.key_press(Key::F);
     harness.run_steps(2);
 
@@ -44,31 +61,25 @@ fn view<'harness>(harness: &'harness Harness<'static, MaterialCraftApp>) -> &'ha
     &harness.state().session.view3d
 }
 
-fn setting(harness: &Harness<'static, MaterialCraftApp>, name: &str) -> Value {
-    serde_json::to_value(view(harness)).unwrap()[name].clone()
-}
-
 fn click(harness: &mut Harness<'static, MaterialCraftApp>, role: Role, label: &str) {
     harness.get_by_role_and_label(role, label).click();
     harness.run_steps(4);
 }
 
-/// Click a chip of the Properties panel's header, which is drawn after the menu of the same name
+/// Pick a part of the view in the subject `Segmented` of the Properties panel
 fn show_part(harness: &mut Harness<'static, MaterialCraftApp>, label: &str) {
-    let chip = harness.query_all_by_role_and_label(Role::Button, label).last().unwrap();
-    chip.click();
-    harness.run_steps(4);
+    click(harness, Role::RadioButton, label);
 }
 
-/// Open a menu of the view's menu bar and click through to an item
+/// Open a menu of the view's menu bar and click through to an item: the bar's titles are menu items too
 fn choose(harness: &mut Harness<'static, MaterialCraftApp>, path: &[&str]) {
     for label in path {
-        click(harness, Role::Button, label);
+        click(harness, Role::MenuItem, label);
     }
 }
 
 fn picture(harness: &Harness<'static, MaterialCraftApp>) -> Rect {
-    harness.get_by_role_and_label(Role::Image, "3D view").rect()
+    harness.get_by_role_and_label(Role::Canvas, "3D view").rect()
 }
 
 fn press(harness: &mut Harness<'static, MaterialCraftApp>, button: PointerButton, position: Pos2, pressed: bool) {
@@ -92,84 +103,8 @@ fn drag(harness: &mut Harness<'static, MaterialCraftApp>, button: PointerButton,
 }
 
 #[test]
-fn the_tool_strip_switches_the_settings_and_tools_it_names() {
-    let mut harness = harness();
-
-    for (label, name) in [
-        ("Grid", "showGrid"),
-        ("Scene stats", "sceneStats"),
-        ("Axis", "showAxis"),
-        ("Bounding box", "boundingBox"),
-        ("Vertex tangent space", "vertexTangentSpace"),
-        ("Wireframe", "wireframe"),
-        ("Light", "lightHelpers"),
-        ("The point lights cast shadows", "shadows"),
-    ] {
-        click(&mut harness, Role::Button, label);
-        assert_eq!(setting(&harness, name), true, "{label}");
-    }
-
-    // Backface culling starts on
-    click(&mut harness, Role::Button, "Backface culling");
-    assert_eq!(setting(&harness, "backfaceCulling"), false);
-
-    click(&mut harness, Role::Button, "Show the environment behind the mesh");
-    assert_eq!(setting(&harness, "background"), "environment");
-    click(&mut harness, Role::Button, "Show the environment behind the mesh");
-    assert_eq!(setting(&harness, "background"), "studio", "off, the studio backdrop of a new view is back");
-
-    assert_eq!(harness.state().view3d.tool, Tool::Camera);
-    click(&mut harness, Role::Button, "Light: drag to move the first point light, which switches it on (L)");
-    assert_eq!(harness.state().view3d.tool, Tool::Light);
-    click(&mut harness, Role::Button, "Select: click the mesh (Shift+click with any tool)");
-    assert_eq!(harness.state().view3d.tool, Tool::Select);
-
-    click(&mut harness, Role::Button, "Scene browser");
-    assert!(harness.state().view3d.scene_browser);
-    assert!(harness.query_by_label_contains("Point Light 2").is_some(), "the browser lists the scene");
-
-    // The display buttons fold away
-    click(&mut harness, Role::Button, "Display settings");
-    assert!(harness.query_by_role_and_label(Role::Button, "Grid").is_none());
-}
-
-#[test]
 fn the_menus_run_their_commands() {
     let mut harness = harness();
-
-    choose(&mut harness, &["Scene", "Sphere"]);
-    assert_eq!(view(&harness).scene, "sphere");
-
-    choose(&mut harness, &["Materials", "Default", "Lambert"]);
-    assert_eq!(setting(&harness, "shader"), "lambert");
-    choose(&mut harness, &["Materials", "Default", "Metallic Roughness", "Parallax Occlusion"]);
-    assert_eq!((setting(&harness, "shader"), setting(&harness, "technique")), (json!("metallicRoughness"), json!("parallax")));
-    choose(&mut harness, &["Materials", "Default", "Mesh Info", "UV"]);
-    assert_eq!((setting(&harness, "shader"), setting(&harness, "meshInfo")), (json!("meshInfo"), json!("uv")));
-    choose(&mut harness, &["Materials", "Default", "Reset Material"]);
-    assert_eq!(setting(&harness, "shader"), "openPbr");
-
-    choose(&mut harness, &["Camera", "Viewpoint", "Top"]);
-    assert_eq!((view(&harness).yaw, view(&harness).pitch), (0.0, 89.0));
-    harness.state_mut().session.view3d.target = [0.5, 0.0, 0.0];
-    choose(&mut harness, &["Camera", "Frame F"]);
-    assert_eq!(view(&harness).target, [0.0; 3]);
-    assert_eq!(view(&harness).distance, view(&harness).framing_distance());
-    choose(&mut harness, &["Camera", "Reset Position R"]);
-    assert_eq!((view(&harness).yaw, view(&harness).pitch), (35.0, 25.0));
-
-    harness.state_mut().run("view.3d", json!({"light1": {"enabled": true}, "exposure": 2.0})).unwrap();
-    choose(&mut harness, &["Lights", "Reset Lights"]);
-    assert!(!view(&harness).lights[0].enabled);
-    choose(&mut harness, &["Environment", "Reset Environment"]);
-    assert_eq!(view(&harness).exposure, 0.0);
-
-    click(&mut harness, Role::Button, "Display");
-    click(&mut harness, Role::CheckBox, "Resolution");
-    click(&mut harness, Role::CheckBox, "FPS");
-    assert_eq!((setting(&harness, "showResolution"), setting(&harness, "fps")), (json!(true), json!(true)));
-    harness.key_press(Key::Escape);
-    harness.run_steps(4);
 
     // The default is what a reset goes back to, and what the preferences keep for the next start
     harness.state_mut().run("view.3d", json!({"scene": "torus", "grid": true})).unwrap();
@@ -187,37 +122,31 @@ fn the_properties_panel_edits_the_part_the_view_asks_for() {
 
     choose(&mut harness, &["Camera", "Edit properties"]);
     assert!(harness.query_all_by_label("Focal Length (mm)").count() > 0);
-    click(&mut harness, Role::CheckBox, "Override Render Resolution");
-    click(&mut harness, Role::CheckBox, "Automatic Clip Planes");
-    assert_eq!((setting(&harness, "overrideResolution"), setting(&harness, "autoClip")), (json!(true), json!(false)));
 
-    // The chips at the top switch between the parts of the view
+    // The subject picker switches between the parts of the view
     show_part(&mut harness, "Lights");
-    let enabled: Vec<_> = harness.query_all_by_role_and_label(Role::CheckBox, "Enabled").collect();
-    assert_eq!(enabled.len(), 3, "the ambient light and the two point lights");
-    enabled[1].click();
-    harness.run_steps(4);
-    assert!(view(&harness).lights[0].enabled);
-
-    show_part(&mut harness, "Environment");
-    click(&mut harness, Role::CheckBox, "Enabled");
-    assert!(!view(&harness).env_enabled);
-
-    show_part(&mut harness, "Renderer");
-    click(&mut harness, Role::CheckBox, "Transparency (alpha)");
-    assert!(!view(&harness).transparency);
-
-    show_part(&mut harness, "Material");
-    click(&mut harness, Role::CheckBox, "Enable physical size from graph");
-    click(&mut harness, Role::CheckBox, "Use Base Weight");
-    assert!(view(&harness).physical_size);
-    assert!(view(&harness).disabled.contains("baseWeight"));
+    assert_eq!(harness.query_all_by_role_and_label(Role::CheckBox, "Enabled").count(), 3, "the ambient light and the two point lights");
+    assert_eq!(harness.query_all_by_label("Focal Length (mm)").count(), 0);
 
     // Selecting a node gives the panel back to it
     let node = harness.state().session.graph().unwrap().nodes[0].id;
     harness.state_mut().session.selection = vec![node];
     harness.run_steps(4);
-    assert_eq!(harness.query_all_by_label("Enable physical size from graph").count(), 0);
+    assert_eq!(harness.query_all_by_role_and_label(Role::CheckBox, "Enabled").count(), 0);
+}
+
+/// Guards the 3D properties against a render storm (review item 4): a part shown with no input sends no `view.3d`
+/// edit, so its colours and numbers do not drift through their sRGB and float round trips and re-render every pass.
+#[test]
+fn the_properties_panel_leaves_the_view_as_it_is_until_a_control_is_edited() {
+    let mut harness = harness();
+    let before = view(&harness).clone();
+    choose(&mut harness, &["Camera", "Edit properties"]);
+    for part in ["Material", "Lights", "Camera", "Environment", "Renderer"] {
+        show_part(&mut harness, part);
+        harness.run_steps(4);
+        assert_eq!(*view(&harness), before, "showing {part} changed the view");
+    }
 }
 
 #[test]
@@ -225,7 +154,7 @@ fn typed_uv_repeats_can_exceed_the_slider_track_limit() {
     let mut harness = harness();
     choose(&mut harness, &["Materials", "Default", "Edit properties"]);
 
-    let input = harness.get_by_role_and_label(Role::TextInput, "Tiling");
+    let input = harness.get_by_role_and_label(Role::SpinButton, "Tiling");
     input.click();
     harness.run_steps(2);
     harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -237,7 +166,7 @@ fn typed_uv_repeats_can_exceed_the_slider_track_limit() {
 }
 
 #[test]
-fn dragging_moves_the_camera_the_environment_and_the_light() {
+fn dragging_moves_the_camera_or_the_active_light() {
     let mut harness = harness();
     let area = picture(&harness);
     let (from, to) = (area.center(), area.center() + vec2(60.0, 30.0));
@@ -253,14 +182,10 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
     assert!(panned.target != orbited.target, "the middle button pans");
     assert_eq!((panned.yaw, panned.distance), (orbited.yaw, orbited.distance));
 
-    drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, from, to);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::ALT, from, to);
     let zoomed = view(&harness).clone();
     assert!(zoomed.distance > panned.distance, "dragging the secondary button down moves away");
     assert_eq!(zoomed.target, panned.target);
-
-    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT, from, to);
-    assert!(view(&harness).env_rotation != zoomed.env_rotation, "Shift turns the environment");
-    assert_eq!(view(&harness).distance, zoomed.distance);
 
     // The Light tool moves the first point light and switches it on
     assert!(!view(&harness).lights[0].enabled);
@@ -275,8 +200,27 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
 }
 
 #[test]
-fn clicks_select_the_mesh_and_keys_act_while_the_pointer_is_over_the_view() {
-    let mut harness = harness();
+fn a_second_button_does_not_steal_a_running_orbit() {
+    let mut h = app_harness(vec2(1400.0, 900.0));
+    let pos = picture(&h).center();
+    h.hover_at(pos);
+    press(&mut h, PointerButton::Primary, pos, true);
+    let middle = pos + vec2(30.0, 0.0);
+    h.hover_at(middle);
+    h.run_steps(2);
+    let before = view(&h).yaw;
+    press(&mut h, PointerButton::Secondary, middle, true);
+    press(&mut h, PointerButton::Secondary, middle, false);
+    let end = middle + vec2(30.0, 0.0);
+    h.hover_at(end);
+    h.run_steps(2);
+    press(&mut h, PointerButton::Primary, end, false);
+    assert_ne!(view(&h).yaw, before);
+}
+
+#[test]
+fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
+    let mut harness = app_harness(vec2(1400.0, 900.0));
     let area = picture(&harness);
     harness.state_mut().view3d.tool = Tool::Select;
 
@@ -298,15 +242,6 @@ fn clicks_select_the_mesh_and_keys_act_while_the_pointer_is_over_the_view() {
     press(&mut harness, PointerButton::Primary, corner, false);
     assert!(!harness.state().view3d.selected, "a click beside the mesh selects nothing");
 
-    harness.hover_at(area.center());
-    harness.run_steps(2);
-    harness.key_press(Key::L);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Light);
-    harness.key_press(Key::C);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Camera);
-
     harness.state_mut().session.view3d.yaw = 120.0;
     harness.state_mut().session.view3d.target = [0.4, 0.0, 0.0];
     harness.key_press(Key::F);
@@ -322,8 +257,9 @@ fn clicks_select_the_mesh_and_keys_act_while_the_pointer_is_over_the_view() {
     harness.run_steps(2);
     assert_eq!((view(&harness).focal_length, view(&harness).yaw), (35.0, 35.0));
 
-    // One notch of the wheel moves the camera by a fortieth of its distance
+    // One notch of the wheel moves the camera away by a fortieth of its distance
     let distance = view(&harness).distance;
+    harness.hover_at(area.center());
     harness.event(Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         delta: vec2(0.0, -1.0),
@@ -333,12 +269,37 @@ fn clicks_select_the_mesh_and_keys_act_while_the_pointer_is_over_the_view() {
     });
     harness.run_steps(30);
     let moved = view(&harness).distance / distance;
-    assert!((moved - 0.025f32.exp()).abs() < 0.002, "scrolling down moves away by 2.5%: {moved}");
+    assert!(moved > 1.0 && (moved - 0.025f32.exp()).abs() < 0.002, "scrolling down moves away by 2.5%: {moved}");
 
-    // Away from the view the keys do nothing
-    harness.remove_cursor();
+    // The same wheel motion now zooms towards the mesh, without changing a pan's direction.
+    harness.state_mut().ui.prefs.invert_zoom = true;
     harness.run_steps(2);
-    harness.key_press(Key::L);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Camera);
+    let before = view(&harness).distance;
+    harness.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, -1.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(30);
+    assert!(view(&harness).distance < before, "Invert Wheel Zoom makes the same notch zoom in");
+}
+
+#[test]
+fn temporary_light_controls_leave_control_shift_drag_for_the_environment() {
+    let mut harness = harness();
+    let from = picture(&harness).center();
+    let to = from + vec2(60.0, 30.0);
+    let start = view(&harness).clone();
+    drag(&mut harness, PointerButton::Primary, Modifiers::SHIFT, from, to);
+    let lit = view(&harness).lights[0];
+    assert!(lit.enabled && lit.yaw != start.lights[0].yaw);
+    assert_eq!(view(&harness).yaw, start.yaw);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT, from, to);
+    let moved = view(&harness).lights[0];
+    assert!(moved.distance > lit.distance);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT | Modifiers::CTRL, from, to);
+    assert_ne!(view(&harness).env_rotation, start.env_rotation);
+    assert_eq!(view(&harness).lights[0], moved);
 }

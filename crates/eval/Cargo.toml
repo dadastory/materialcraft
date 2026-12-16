@@ -9,9 +9,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+pollster = "0.4"
 materialcraft-core = { workspace = true }
 craft-texture = { workspace = true }
-materialcraft-nodes = { workspace = true }
 half = { workspace = true }
+materialcraft-nodes = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"

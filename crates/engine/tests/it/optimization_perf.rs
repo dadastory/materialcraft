@@ -41,8 +41,9 @@ fn optimization_baseline() {
     parameters.insert("color_mode".into(), Value::Bool(false));
     for size in [512, 2048] {
         for count in [0, 16] {
-            let variables = (0..count).map(|index| (format!("input_{index}"), Value::Float(index as f32))).collect();
+            let variables: BTreeMap<_, _> = (0..count).map(|index| (format!("input_{index}"), Value::Float(index as f32))).collect();
             let context = CookContext {
+                input_formats: &[],
                 format: materialcraft_core::OutputFormat::F32,
                 w: size,
                 h: size,
@@ -95,5 +96,40 @@ fn optimization_baseline() {
             });
             println!("warm_cook,{count},{branching},{ms:.3}");
         }
+    }
+}
+
+#[test]
+#[ignore = "optimization benchmark"]
+fn repeated_linked_preview() {
+    use materialcraft_core::{GraphInstance, GraphPort};
+    use materialcraft_engine::{Session, atomic_sample};
+
+    let mut source = atomic_sample().unwrap();
+    source.graphs[0].size = [5, 5];
+    let mut package = Package::new("Library users");
+    let mut graph = Graph::new("Preview");
+    graph.size = [5, 5];
+    for _ in 0..256 {
+        let id = graph.add_node("graph_instance", [0.0; 2]);
+        graph.node_mut(id).unwrap().instance = Some(GraphInstance {
+            label: String::new(),
+            package: "library.sbs".into(),
+            graph: source.graphs[0].name.clone(),
+            inputs: vec![],
+            outputs: vec![GraphPort { identifier: "height".into(), type_code: 1 }, GraphPort { identifier: "brightness_value".into(), type_code: 256 }],
+            defaults: Default::default(),
+        });
+    }
+    package.graphs.push(graph);
+    package.dependencies.insert("library.sbs".into(), std::sync::Arc::new(source));
+    let mut session = Session::new(package);
+    for run in 0..6 {
+        let start = Instant::now();
+        let cooked = session.cook();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert!(cooked.nodes.values().all(|r| r.error.is_none()));
+        let plane = cooked.image(*cooked.nodes.keys().next().unwrap(), 0).unwrap();
+        println!("linked,{run},{ms:.3},{},{:?}", cooked.nodes.values().filter(|r| r.cached).count(), plane.mean().map(f32::to_bits));
     }
 }

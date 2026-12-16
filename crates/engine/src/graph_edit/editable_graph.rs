@@ -12,6 +12,7 @@ pub trait EditableGraph {
     fn links(node: &Self::Node) -> &[Option<u32>];
     fn links_mut(node: &mut Self::Node) -> &mut [Option<u32>];
     fn result(&mut self) -> &mut Option<u32>;
-    fn check_capacity(&self, additional: usize) -> Result<(), String>;
-    fn insert(&mut self, node: Self::Node) -> Result<u32, String>;
+    /// Pattern nodes fill the lowest free slot. Function nodes append after the greatest ID.
+    fn first_insert_id(&self) -> u32;
+    fn insert_with_id(&mut self, node: Self::Node, id: u32);
 }

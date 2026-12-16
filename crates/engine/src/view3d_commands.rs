@@ -48,10 +48,18 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             session.view3d = session.view3d.with_default_lights();
             Ok(view(session))
         }),
-        cmd!("view.3d.resetEnvironment", "Reset Environment", [], None, "{} the first environment, on, unturned, at exposure 0", always, |session, _| {
-            session.view3d = session.view3d.with_default_environment();
-            Ok(view(session))
-        }),
+        cmd!(
+            "view.3d.resetEnvironment",
+            "Reset Environment",
+            [],
+            None,
+            "{} restore studio lighting at its default angle and zero exposure",
+            always,
+            |session, _| {
+                session.view3d = session.view3d.with_default_environment();
+                Ok(view(session))
+            }
+        ),
         cmd!(
             "view.3d.resetMaterial",
             "Reset Material",

@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+craft-mime = { workspace = true }
 craft-xml = { workspace = true }
 craft-sbs = { workspace = true }
 craft-zip = { workspace = true }
@@ -29,6 +30,7 @@ craft-svg = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 craft-atomic = { workspace = true }
+tempfile = "3"
 
 [build-dependencies]
 flate2 = { workspace = true }

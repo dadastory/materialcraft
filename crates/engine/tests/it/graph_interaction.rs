@@ -124,15 +124,45 @@ fn snapping_is_explicit_in_engine_commands_and_preserves_saved_positions() {
     assert_eq!(loaded.pkg.graphs[0].nodes[0].pos, [19.0, -19.0]);
 }
 
+/// Guards the grid snap size (review on #347): `graph.grid.size` sets the spacing every snapping command rounds to,
+/// in the material graph and an FX-Map (`embedded_edit.rs` covers Function graphs), and refuses sizes outside 1..1024.
+#[test]
+fn the_grid_size_sets_what_snapping_rounds_to() {
+    let mut session = new_session();
+    assert_eq!(execute(&mut session, "graph.grid.size", &json!({})).unwrap(), json!({"size": 32}));
+    assert_eq!(execute(&mut session, "graph.grid.size", &json!({"size": 10})).unwrap(), json!({"size": 10}));
+    for size in [json!(0), json!(1025), json!(-4), json!(2.5), json!("16"), json!(null)] {
+        assert!(execute(&mut session, "graph.grid.size", &json!({"size": size})).is_err(), "{size} is refused");
+    }
+    assert_eq!(session.grid_size, 10);
+
+    let node =
+        NodeId(execute(&mut session, "graph.node.add", &json!({"def": "uniform", "at": [19, -14], "snapToGrid": true})).unwrap()["id"].as_u64().unwrap());
+    assert_eq!(session.graph().unwrap().node(node).unwrap().pos, [20.0, -10.0]);
+    execute(&mut session, "graph.node.move", &json!({"ids": [node.0], "by": [7, 7], "snapToGrid": true})).unwrap();
+    assert_eq!(session.graph().unwrap().node(node).unwrap().pos, [30.0, 0.0]);
+
+    let owner = add(&mut session, "fx_map");
+    let added =
+        execute(&mut session, "graph.pattern.edit", &json!({"id": owner.0, "edit": {"action": "add", "kind": "markov2", "at": [26, 34], "snap": true}}))
+            .unwrap();
+    let Value::PatternGraph(pattern) = &session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing pattern") };
+    let switch = pattern.nodes.iter().find(|node| Some(u64::from(node.id)) == added["id"].as_u64()).unwrap();
+    assert_eq!(switch.position, [30.0, 30.0]);
+}
+
 #[test]
 fn fx_map_starts_with_a_quadrant_and_grows_image_inputs_as_connected() {
     use materialcraft_engine::core::PatternNodeKind;
 
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let source = add(&mut session, "uniform");
     execute(&mut session, "graph.node.param", &json!({"id": source.0, "param": "color", "value": [0.5, 0.5, 0.5, 1.0]})).unwrap();
     execute(&mut session, "graph.node.param", &json!({"id": source.0, "param": "color_mode", "value": false})).unwrap();
+    let sixth = add(&mut session, "uniform");
+    execute(&mut session, "graph.node.param", &json!({"id": sixth.0, "param": "color", "value": [0.75, 0.75, 0.75, 1.0]})).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id": sixth.0, "param": "color_mode", "value": false})).unwrap();
     let owner = add(&mut session, "fx_map");
     let Value::PatternGraph(pattern) = &session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing default pattern") };
 
@@ -153,8 +183,10 @@ fn fx_map_starts_with_a_quadrant_and_grows_image_inputs_as_connected() {
     assert_eq!(loaded_pattern.nodes[0].kind, PatternNodeKind::Quadrant);
     assert_eq!(loaded_pattern.root, Some(loaded_pattern.nodes[0].id));
 
+    execute(&mut session, "graph.node.param", &json!({"id": owner.0, "param": "color_mode", "value": false})).unwrap();
     for index in 0..6 {
-        execute(&mut session, "graph.connect", &json!({"from": source.0, "to": owner.0, "toPort": format!("pattern{index}")})).unwrap();
+        let input = if index == 5 { sixth } else { source };
+        execute(&mut session, "graph.connect", &json!({"from": input.0, "to": owner.0, "toPort": format!("pattern{index}")})).unwrap();
 
         assert_eq!(session.input_ports(owner).last(), Some(&format!("pattern{}", index + 1)));
     }
@@ -163,12 +195,12 @@ fn fx_map_starts_with_a_quadrant_and_grows_image_inputs_as_connected() {
 
     let mut pattern = (**pattern).clone();
     pattern.nodes[0].parameters.insert("patterntype".into(), Value::Int(1));
-    pattern.nodes[0].parameters.insert("imageindex".into(), Value::Int(6));
+    pattern.nodes[0].parameters.insert("imageindex".into(), Value::Int(5));
     execute(&mut session, "graph.pattern.set", &json!({"id": owner.0, "pattern": pattern})).unwrap();
     session.cook();
 
     assert!(session.cooked.nodes[&owner].error.is_none(), "{:?}", session.cooked.nodes[&owner].error);
-    assert!((session.cooked.image(owner, 0).unwrap().mean()[0] - 0.5).abs() < 1e-5);
+    assert!((session.cooked.image(owner, 0).unwrap().mean()[0] - 0.75).abs() < 1e-5);
 
     let bytes = write_sbs(&session.pkg).unwrap();
 
@@ -179,14 +211,14 @@ fn fx_map_starts_with_a_quadrant_and_grows_image_inputs_as_connected() {
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
 
     let mut loaded = Session::new(read.pkg);
-    loaded.preview_size = Some(16);
+    loaded.graph_mut().unwrap().size = [4; 2];
     let loaded_owner = loaded.graph().unwrap().nodes.iter().find(|node| node.def == "fx_map").unwrap().id;
 
     assert_eq!(loaded.input_ports(loaded_owner), session.input_ports(owner));
 
     loaded.cook();
 
-    assert!((loaded.cooked.image(loaded_owner, 0).unwrap().mean()[0] - 0.5).abs() < 1e-5);
+    assert!((loaded.cooked.image(loaded_owner, 0).unwrap().mean()[0] - 0.75).abs() < 1e-5);
 
     execute(&mut session, "graph.disconnect", &json!({"to": owner.0, "toPort": "pattern5"})).unwrap();
 
@@ -203,7 +235,7 @@ fn fx_map_starts_with_a_quadrant_and_grows_image_inputs_as_connected() {
 #[test]
 fn terminal_outputs_cook_and_round_trip_without_source_pins() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let source = add(&mut session, "uniform");
     execute(&mut session, "graph.node.param", &json!({"id": source.0, "param": "color", "value": [0.5, 0.5, 0.5, 1.0]})).unwrap();
     let output = add(&mut session, "output");
@@ -222,7 +254,7 @@ fn terminal_outputs_cook_and_round_trip_without_source_pins() {
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
 
     let mut loaded = Session::new(read.pkg);
-    loaded.preview_size = Some(16);
+    loaded.graph_mut().unwrap().size = [4; 2];
     loaded.cook();
     let output = loaded.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap().id;
 
@@ -241,7 +273,7 @@ fn processors_sample_dynamic_image_inputs_after_sbs_round_trip() {
     for definition in ["pixel_processor", "value_processor"] {
         let mut session = new_session();
         session.graph_mut().unwrap().format = materialcraft_engine::core::OutputFormat::F32;
-        session.preview_size = Some(16);
+        session.graph_mut().unwrap().size = [4; 2];
         let source = add(&mut session, "uniform");
         execute(&mut session, "graph.node.param", &json!({"id": source.0, "param": "color", "value": [0.5, 0.5, 0.5, 1.0]})).unwrap();
         let processor = add(&mut session, definition);
@@ -264,7 +296,7 @@ fn processors_sample_dynamic_image_inputs_after_sbs_round_trip() {
         assert!(read.warnings.is_empty(), "{:?}", read.warnings);
 
         let mut loaded = Session::new(read.pkg);
-        loaded.preview_size = Some(16);
+        loaded.graph_mut().unwrap().size = [4; 2];
         loaded.cook();
         let processor = loaded.graph().unwrap().nodes.iter().find(|node| node.def == definition).unwrap().id;
 
@@ -282,7 +314,7 @@ fn processors_sample_dynamic_image_inputs_after_sbs_round_trip() {
 #[test]
 fn background_pins_preserve_connected_images_through_sbs() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     for definition in ["text", "svg"] {
         let source = add(&mut session, "uniform");
         execute(&mut session, "graph.node.param", &json!({"id": source.0, "param": "color", "value": [0.5, 0.5, 0.5, 1.0]})).unwrap();
@@ -299,7 +331,7 @@ fn background_pins_preserve_connected_images_through_sbs() {
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
 
     let mut loaded = Session::new(read.pkg);
-    loaded.preview_size = Some(16);
+    loaded.graph_mut().unwrap().size = [4; 2];
     loaded.cook();
     for node in loaded.graph().unwrap().nodes.iter().filter(|node| matches!(node.def.as_str(), "text" | "svg")) {
         let image = loaded.cooked.image(node.id, 0).unwrap();
@@ -309,4 +341,24 @@ fn background_pins_preserve_connected_images_through_sbs() {
         assert!((image.mean()[0] - 0.5).abs() < 1e-5);
         assert!(loaded.cooked.nodes[&node.id].error.is_none());
     }
+}
+
+/// Guards the duplicate offset against a wide grid (review on #347): with a 128 grid, a 32 or 40 offset snapped back
+/// onto the source, so the duplicate covered it. Material graphs and FX-Maps both step at least one grid cell.
+#[test]
+fn a_duplicate_snapped_to_a_wide_grid_does_not_cover_its_source() {
+    let mut session = new_session();
+    execute(&mut session, "graph.grid.size", &json!({"size": 128})).unwrap();
+    let node = NodeId(execute(&mut session, "graph.node.add", &json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    let duplicated = execute(&mut session, "edit.duplicate", &json!({"ids": [node.0], "snapToGrid": true})).unwrap();
+    let copy = NodeId(duplicated["ids"][0].as_u64().unwrap());
+    assert_eq!(session.graph().unwrap().node(copy).unwrap().pos, [128.0, 128.0]);
+
+    let mut pattern = materialcraft_engine::core::PatternGraph::with_root(materialcraft_engine::core::PatternNodeKind::Quadrant);
+    let source = pattern.nodes[0].id;
+    pattern.nodes[0].position = [0.0, 0.0];
+    let (mut selection, mut clipboard) = (vec![source], Vec::new());
+    materialcraft_engine::graph_edit::run(&mut pattern, &mut selection, &mut clipboard, "edit.duplicate", [0.0; 2], Some(128)).unwrap();
+    let copy = pattern.nodes.iter().find(|node| node.id == selection[0]).unwrap();
+    assert_eq!(copy.position, [128.0, 128.0]);
 }

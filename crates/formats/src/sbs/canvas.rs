@@ -94,5 +94,9 @@ pub(super) fn read_canvas_items(element: XmlNode, graph: &mut Graph, warnings: &
 pub(super) fn read_embedded(element: XmlNode) -> materialcraft_core::CanvasAnnotations {
     let mut graph = Graph::new("embedded");
     read_canvas_items(element, &mut graph, &mut Warnings::default());
-    materialcraft_core::CanvasAnnotations { frames: graph.frames, comments: graph.comments, pins: graph.pins }
+    materialcraft_core::CanvasAnnotations {
+        frames: std::mem::take(&mut graph.frames),
+        comments: std::mem::take(&mut graph.comments),
+        pins: std::mem::take(&mut graph.pins),
+    }
 }

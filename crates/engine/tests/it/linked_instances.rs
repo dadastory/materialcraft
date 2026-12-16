@@ -40,7 +40,7 @@ fn source_edits_update_instances_and_dirty_dependents_before_saving() {
     target.graphs.push(float_graph("Target"));
     let target_id = open(&mut session, &target, "target.sbs");
     let instance = NodeId(execute(&mut session, "graph.instance.add", &json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
 
     assert_eq!(session.output_ports(instance), ["color"]);
@@ -109,7 +109,7 @@ fn failed_edit_groups_do_not_publish_source_changes() {
     assert!(!session.open_packages().iter().find(|entry| entry.0 == target_id).unwrap().3);
 
     execute(&mut session, "package.activate", &json!({"document": target_id})).unwrap();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
 
     assert_eq!(session.cooked.image(instance, 0).unwrap().get(0, 0, false), [0.25, 0.5, 0.75, 1.0]);
@@ -184,7 +184,7 @@ fn updates_propagate_through_three_packages_and_cycles_are_rejected() {
     let output = execute(&mut session, "graph.node.add", &json!({"def": "output"})).unwrap()["id"].as_u64().unwrap();
     execute(&mut session, "graph.connect", &json!({"from": instance, "to": output})).unwrap();
     session.modified = false;
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
 
     assert_eq!(session.cooked.image(instance, 0).unwrap().get(0, 0, false), [0.25, 0.5, 0.75, 1.0]);
@@ -225,7 +225,7 @@ fn closing_a_modified_source_discards_its_unsaved_changes_in_dependents() {
 
     assert_eq!(session.document_id, target_id);
 
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
     let color = session.cooked.image(instance, 0).unwrap().get(0, 0, false);
 
@@ -252,7 +252,7 @@ fn named_value_inputs_and_outputs_keep_their_type_across_files() {
     let instance = NodeId(execute(&mut session, "graph.instance.add", &json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
     let value = execute(&mut session, "graph.node.add", &json!({"def": "input_value", "params": {"default": 0.75}})).unwrap()["id"].as_u64().unwrap();
     execute(&mut session, "graph.connect", &json!({"from": value, "to": instance, "toPort": "number"})).unwrap();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
     let cooked = &session.cooked.nodes[&instance];
 
@@ -269,7 +269,7 @@ fn named_value_inputs_and_outputs_keep_their_type_across_files() {
     let bytes = formats::sbs::write_sbs(&local).unwrap();
     let mut reopened = Session::new(formats::sbs::read_sbs(&bytes, "local.sbs", &|_| None).unwrap().pkg);
     execute(&mut reopened, "graph.open", &json!({"graph": "Target"})).unwrap();
-    reopened.preview_size = Some(16);
+    reopened.graph_mut().unwrap().size = [4; 2];
     reopened.cook();
     let instance = reopened.graph().unwrap().nodes.iter().find(|node| node.def == "graph_instance").unwrap().id;
     let cooked = &reopened.cooked.nodes[&instance];
@@ -299,7 +299,7 @@ fn removing_a_source_output_does_not_erase_connected_instance_wires_on_save() {
 
     assert_eq!(read.pkg.graphs[0].connections.len(), 1);
 
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
 
     assert!(session.cooked.nodes[&instance].error.is_some());
@@ -358,7 +358,7 @@ fn saved_dependencies_reopen_without_source_files_in_explorer_and_missing_source
     assert_eq!(reopened.open_packages().len(), 2);
 
     execute(&mut reopened, "graph.open", &json!({"graph": "Target"})).unwrap();
-    reopened.preview_size = Some(16);
+    reopened.graph_mut().unwrap().size = [4; 2];
     reopened.cook();
     let graph = reopened.graph().unwrap();
     let output = graph.nodes.iter().find(|node| node.def == "output").unwrap().id;
@@ -412,7 +412,7 @@ fn instance_defaults_follow_current_source_inputs_before_and_after_save() {
         };
         let target_graph = session.graph;
         let instance = NodeId(execute(&mut session, "graph.instance.add", &json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
-        session.preview_size = Some(16);
+        session.graph_mut().unwrap().size = [4; 2];
 
         for expected in [[0.2, 0.3, 0.4, 1.0], [0.8, 0.6, 0.4, 1.0]] {
             execute(&mut session, "package.activate", &json!({"document": 0})).unwrap();
@@ -437,7 +437,7 @@ fn instance_defaults_follow_current_source_inputs_before_and_after_save() {
         assert!(reopened.load_warnings.is_empty(), "{:?}", reopened.load_warnings);
 
         reopened.graph = target_graph;
-        reopened.preview_size = Some(16);
+        reopened.graph_mut().unwrap().size = [4; 2];
         let instance = reopened.graph().unwrap().nodes.iter().find(|node| node.def == "graph_instance").unwrap().id;
         assert_instance_color(&mut reopened, instance, [0.8, 0.6, 0.4, 1.0]);
 
@@ -464,7 +464,7 @@ fn instance_constant_capture_uses_the_current_source_input_without_a_prior_cook(
     session.graph = 0;
     execute(&mut session, "graph.exposed.set", &json!({"id": "tint", "value": [0.0, 0.0, 0.0, 1.0]})).unwrap();
     session.graph = 1;
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
 
     assert_instance_color(&mut session, instance, [0.8, 0.6, 0.4, 1.0]);
 }

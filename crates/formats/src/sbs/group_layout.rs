@@ -1,62 +1,65 @@
 use super::{sbs_writer::SbsWriter, xml::xml_escape};
 use crate::{FormatError, Result};
-use materialcraft_core::Package;
-use std::{collections::BTreeSet, fmt::Write};
+use materialcraft_core::{Graph, Package, Resource};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
+
+enum Item<'a> {
+    Graph(&'a Graph),
+    Resource(&'a Resource),
+    Folder(&'a str),
+    EndFolder,
+}
+
+/// Keep the first appearance of a folder in graph order, including its implicit parents.
+fn add_folder<'a>(mut path: &'a str, linked: &mut BTreeSet<&'a str>, items: &mut BTreeMap<&'a str, Vec<Item<'a>>>) {
+    while !path.is_empty() && linked.insert(path) {
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        items.entry(parent).or_default().push(Item::Folder(path));
+        path = parent;
+    }
+}
 
 pub(super) fn write(out: &mut String, package: &Package, writer: &mut SbsWriter, self_uid: u64) -> Result<()> {
     let folders = package.folder_paths();
-    // Bound recursion for hostile package folders supplied through commands or imported XML
-    if folders.iter().any(|path| path.split('/').count() > 64 || path.split('/').any(str::is_empty)) {
-        return Err(FormatError::BadPackage("SBS folders must be nonempty and at most 64 levels deep".into()));
+    if folders.iter().any(|path| path.split('/').any(str::is_empty)) {
+        return Err(FormatError::BadPackage("SBS folder names must be nonempty".into()));
     }
 
-    write_level(out, package, writer, self_uid, &folders, "")
-}
-
-fn write_level(out: &mut String, package: &Package, writer: &mut SbsWriter, self_uid: u64, folders: &BTreeSet<String>, parent: &str) -> Result<()> {
-    let prefix = if parent.is_empty() { String::new() } else { format!("{parent}/") };
-    let mut written = BTreeSet::new();
+    let mut linked = BTreeSet::new();
+    let mut items = BTreeMap::<_, Vec<Item>>::new();
     for graph in &package.graphs {
-        if graph.folder == parent {
-            if graph.function.is_some() {
-                super::standalone_function::write(out, graph, writer)?;
-            } else {
-                writer.write_graph(out, package, graph, self_uid)?;
-            }
-        } else if let Some(child) = graph.folder.strip_prefix(&prefix).and_then(|path| path.split('/').next())
-            && written.insert(child.to_string())
-        {
-            write_folder(out, package, writer, self_uid, folders, &prefix, child)?;
-        }
+        add_folder(&graph.folder, &mut linked, &mut items);
+        items.entry(&graph.folder).or_default().push(Item::Graph(graph));
     }
-    for resource in package.resources.iter().filter(|resource| resource.folder == parent) {
-        super::resource::write(out, resource, writer)?;
+    for resource in &package.resources {
+        items.entry(&resource.folder).or_default().push(Item::Resource(resource));
     }
-    for path in folders {
-        if let Some(child) = path.strip_prefix(&prefix).filter(|path| !path.contains('/'))
-            && written.insert(child.to_string())
-        {
-            write_folder(out, package, writer, self_uid, folders, &prefix, child)?;
-        }
+    for folder in &folders {
+        add_folder(folder, &mut linked, &mut items);
     }
-    Ok(())
-}
 
-fn write_folder(
-    out: &mut String,
-    package: &Package,
-    writer: &mut SbsWriter,
-    self_uid: u64,
-    folders: &BTreeSet<String>,
-    prefix: &str,
-    name: &str,
-) -> Result<()> {
-    let _ = write!(out, "<group><uid v=\"{}\"/><identifier v=\"{}\"/>", writer.next_uid(), xml_escape(name));
-    if let Some(description) = package.folder_descriptions.get(&format!("{prefix}{name}")).filter(|text| !text.is_empty()) {
-        let _ = write!(out, "<desc v=\"{}\"/>", xml_escape(description));
+    let mut pending = items.remove("").unwrap_or_default();
+    pending.reverse();
+    while let Some(item) = pending.pop() {
+        match item {
+            Item::Graph(graph) if graph.function.is_some() => super::standalone_function::write(out, graph, writer)?,
+            Item::Graph(graph) => writer.write_graph(out, package, graph, self_uid)?,
+            Item::Resource(resource) => super::resource::write(out, resource, writer)?,
+            Item::Folder(path) => {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                let _ = write!(out, "<group><uid v=\"{}\"/><identifier v=\"{}\"/>", writer.next_uid(), xml_escape(name));
+                if let Some(description) = package.folder_descriptions.get(path).filter(|text| !text.is_empty()) {
+                    let _ = write!(out, "<desc v=\"{}\"/>", xml_escape(description));
+                }
+                out.push_str("<content>");
+                pending.push(Item::EndFolder);
+                pending.extend(items.remove(path).into_iter().flatten().rev());
+            }
+            Item::EndFolder => out.push_str("</content></group>"),
+        }
     }
-    out.push_str("<content>");
-    write_level(out, package, writer, self_uid, folders, &format!("{prefix}{name}"))?;
-    out.push_str("</content></group>");
     Ok(())
 }

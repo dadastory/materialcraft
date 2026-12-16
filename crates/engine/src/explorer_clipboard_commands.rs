@@ -75,10 +75,6 @@ fn paste(session: &mut Session, parameters: &Value) -> Result<Value> {
             .filter(|path| clipboard.folder.as_ref().is_none_or(|folder| folder.is_empty() || folder_path::contains(folder, path)))
             .collect()
     };
-    if session.pkg.graphs.len().saturating_add(incoming.graphs.len()) > 4096 || session.pkg.folder_paths().len().saturating_add(folders.len()) > 16384 {
-        return Err(bad("explorer.paste", "a package supports at most 4096 graphs and 16384 folders"));
-    }
-
     let mut destination = session.pkg.clone();
     let mut folder_names = BTreeMap::new();
     for folder in &folders {

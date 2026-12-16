@@ -56,18 +56,7 @@ async fn run(canvas: web_sys::HtmlCanvasElement) -> Result<(), String> {
         create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
     }
     eframe::WebRunner::new()
-        .start(
-            canvas,
-            options,
-            Box::new(|cc| {
-                materialcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
-                let mut app = MaterialCraftApp::new(cc, session);
-
-                // One thread cooks in the browser, so keep previews small
-                app.ui.prefs.preview_size = app.ui.prefs.preview_size.clamp(128, 256);
-                Ok(Box::new(app))
-            }),
-        )
+        .start(canvas, options, Box::new(|cc| Ok(Box::new(MaterialCraftApp::new(cc, session, materialcraft_ui_egui::StartOptions::browser())))))
         .await
         .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))
 }

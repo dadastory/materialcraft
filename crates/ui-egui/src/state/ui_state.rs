@@ -12,6 +12,8 @@ pub struct UiState {
     #[serde(skip)]
     pub explorer: crate::explorer::ExplorerState,
     pub graph_camera: GraphCamera,
+    /// Editing either parent dimension in the graph toolbar also sets the other.
+    pub parent_size_linked: bool,
     pub image_camera: ImageCamera,
     /// Library: the selected category path ("" = all) and the search text
     pub library_category: String,
@@ -28,6 +30,21 @@ pub struct UiState {
     pub library_selected: Option<String>,
     /// Width of the Library's category tree, set by dragging its divider; 0 = automatic
     pub library_tree_width: f32,
+    /// The Library's own folders and filters
+    pub library_user: crate::library::LibraryUserItems,
+    /// Whether the Library's editor strip shows under its panes
+    pub library_editor: bool,
+    /// The graph types the Library's Filter by type keeps
+    pub library_types: crate::library::LibraryTypes,
+    /// The Library's list view sorts its names from Z to A
+    pub library_descending: bool,
+    /// The tree row whose menu is open, which the memoized tree reads so it runs while the menu shows
+    #[serde(skip)]
+    pub library_tree_menu: Option<String>,
+    /// A tree row to scroll into view once the passes left reach zero: a folder or filter just added, revealed after
+    /// the editor strip that opens with it has taken its room
+    #[serde(skip)]
+    pub library_reveal: Option<(String, u8)>,
     /// Recently opened or saved packages, newest first
     pub recent: Vec<String>,
     /// New graph dialog fields
@@ -44,23 +61,27 @@ pub struct UiState {
     /// The package a new graph goes in; `None` is a new package
     #[serde(skip)]
     pub new_graph_package: Option<u64>,
-    /// A card was double-clicked: create on this frame
-    #[serde(skip)]
-    pub new_graph_create_now: bool,
     /// Export window: the saved settings, the open tab and the copy the open window edits
     pub export: crate::export::ExportSettings,
     pub export_tab: crate::export::ExportTab,
     #[serde(skip)]
     pub export_draft: Option<crate::export::ExportSettings>,
-    /// The open Preferences window's page, the preferences Cancel returns to, and the Shortcuts page's search
+    /// The open Preferences window's staged copy and the Shortcuts page's search
     #[serde(skip)]
-    pub preferences: crate::preferences::PreferencesState,
+    pub(crate) preferences: crate::preferences::State,
     /// The Plugin Manager's filter text
     #[serde(skip)]
     pub plugin_filter: String,
     /// Frame the whole graph on the next frame
     #[serde(skip)]
     pub frame_all: bool,
+    /// The Preferences window's open page (`"general"`, `"graph"`, ...)
+    pub preferences_page: String,
+    /// The user's changes to application and node creation shortcuts, over the app catalog's defaults
+    pub shortcut_overrides: craft_keymap::Overrides,
+    /// The Export outputs groups closed this session
+    #[serde(skip)]
+    pub export_closed: std::collections::BTreeSet<String>,
 }
 
 impl Default for UiState {
@@ -71,6 +92,7 @@ impl Default for UiState {
             windows: Windows::default(),
             explorer: Default::default(),
             graph_camera: GraphCamera::default(),
+            parent_size_linked: true,
             image_camera: ImageCamera::default(),
             library_category: String::new(),
             library_search: String::new(),
@@ -80,36 +102,39 @@ impl Default for UiState {
             library_show_other: true,
             library_selected: None,
             library_tree_width: 0.0,
+            library_user: Default::default(),
+            library_editor: true,
+            library_types: Default::default(),
+            library_descending: false,
+            library_tree_menu: None,
+            library_reveal: None,
             recent: Vec::new(),
             new_graph_kind: materialcraft_engine::core::GraphKind::Material,
             new_graph_template: "pbr".into(),
             new_graph_name: "New_graph".into(),
-            new_graph_size: 1024,
-            new_graph_height: 1024,
+            new_graph_size: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
+            new_graph_height: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
             new_graph_linked: true,
             new_graph_category: None,
             new_graph_package: None,
-            new_graph_create_now: false,
             export: crate::export::ExportSettings::default(),
             export_tab: crate::export::ExportTab::default(),
             export_draft: None,
             preferences: Default::default(),
             plugin_filter: String::new(),
             frame_all: true,
+            preferences_page: "general".into(),
+            shortcut_overrides: Default::default(),
+            export_closed: Default::default(),
         }
     }
 }
 
 impl UiState {
-    /// Preferences committed by Apply or OK, including while the window shows a draft
-    pub(crate) fn committed_prefs(&self) -> &Prefs {
-        self.preferences.applied.as_ref().unwrap_or(&self.prefs)
-    }
-
     /// Remember `path` at the top of the recent list, keeping as many as the preferences ask for
     pub fn add_recent(&mut self, path: &str) {
         self.recent.retain(|recent| recent != path);
         self.recent.insert(0, path.to_string());
-        self.recent.truncate(self.committed_prefs().recent_limit.clamp(1, Prefs::MAX_RECENT));
+        self.recent.truncate(self.prefs.recent_limit.clamp(1, Prefs::MAX_RECENT));
     }
 }

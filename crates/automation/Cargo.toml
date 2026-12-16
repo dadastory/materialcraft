@@ -21,6 +21,13 @@ schemars = { workspace = true }
 base64 = { workspace = true }
 cap-std = { workspace = true }
 getrandom = { workspace = true }
+# Agents in the open window: the ArtCraft Launcher's switch, the connection file, the agent
+# settings and folders, and the CLI's live client (`agents`).
+craft-control = { workspace = true, features = ["agents"] }
+# The challenge handshake the window's agent server speaks (no UI parts).
+craft-automation = { workspace = true }
+# The desktop app's settings folder, as eframe finds it (MIT OR Apache-2.0, already in the tree).
+dirs = "7"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true }

@@ -37,6 +37,31 @@ fn nested_function_paths_and_library_aliases_survive_save() {
 }
 
 #[test]
+fn local_function_calls_save_their_owning_package_dependency() {
+    let local = LIBRARY.replace("sbs://functions.sbs", "?himself");
+    for source in [local.replace("?dependency=9", ""), local] {
+        let package = read_sbs(source.as_bytes(), "source.sbs", &|_| None).unwrap().pkg;
+        let bytes = write_sbs(&package).unwrap();
+        let xml = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let owner = xml
+            .descendants()
+            .find(|node| {
+                node.has_tag_name("dependency") && node.children().any(|child| child.has_tag_name("filename") && child.attribute("v") == Some("?himself"))
+            })
+            .unwrap();
+        let uid = owner.children().find(|child| child.has_tag_name("uid")).unwrap().attribute("v").unwrap();
+        let call = xml.descendants().find(|node| node.has_tag_name("constantValueString")).unwrap().attribute("v").unwrap();
+
+        assert_eq!(call, format!("pkg:///Functions/Math/Pi?dependency={uid}"));
+        let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
+        let caller = saved.graph_by_name("Caller").unwrap().1.function.as_ref().unwrap();
+        let instance = caller.nodes[0].instance.as_ref().unwrap();
+        assert!(instance.package.is_empty());
+        assert_eq!(instance.graph, "Functions/Math/Pi");
+    }
+}
+
+#[test]
 fn unknown_operations_keep_their_data_and_output() {
     let xml = LIBRARY.replace("const_float1", "future_operation");
     let read = read_sbs(xml.as_bytes(), "missing.sbs", &|_| None).unwrap();
@@ -98,7 +123,7 @@ fn supplied_function_package_round_trip() {
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     assert!(read.pkg.graphs.iter().all(|graph| graph.function.as_ref().is_some_and(|function| !function.nodes.is_empty())));
     let saved = read_sbs(&write_sbs(&read.pkg).unwrap(), "saved.sbs", &|_| None).unwrap();
-    let bundled = read_sbs(include_bytes!("../../../assets/sbs/functions.sbs"), "functions.sbs", &|_| None).unwrap();
+    let bundled = materialcraft_formats::project::read(include_bytes!("../../../assets/sbs/functions.mcraft"), "functions.mcraft").unwrap();
     assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
     assert!(bundled.warnings.is_empty(), "{:?}", bundled.warnings);
     assert_eq!(read.pkg.graphs.len(), 171);
@@ -157,8 +182,46 @@ fn assert_same_body(source: &materialcraft_core::Graph, converted: &materialcraf
 }
 
 #[test]
+fn bundled_vector_equality_compares_each_lane() {
+    use materialcraft_core::Value;
+    use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, compile, resolve_instances};
+    use std::collections::BTreeMap;
+
+    let bytes = materialcraft_formats::sbs::library::read("sbs://functions.sbs").unwrap();
+    let package = materialcraft_formats::project::read(&bytes, "functions.mcraft").unwrap().pkg;
+    for width in [3, 4] {
+        let name = format!("Equality_Float{width}");
+        let mut graph = package.graph_by_name(&name).unwrap().1.function.clone().unwrap();
+        resolve_instances(&mut graph, &package, &package.dependencies);
+        let program = compile(&graph, 0).unwrap();
+        let vector = |[r, g, b, a]: [f32; 4]| if width == 3 { Value::Float3([r, g, b]) } else { Value::Float4([r, g, b, a]) };
+        let original = [0.25, -0.375, 1.0, 2.0];
+        for mask in 0..1 << width {
+            let mut changed = original;
+            for (lane, value) in changed.iter_mut().take(width).enumerate() {
+                if mask & (1 << lane) != 0 {
+                    *value += 0.125;
+                }
+            }
+            let variables = BTreeMap::from([("A".into(), vector(original)), ("B".into(), vector(changed))]);
+            let context = EvaluationContext {
+                scope: FunctionScope::PixelProcessor,
+                variables: &variables,
+                position: [0.5; 2],
+                size: [1.0; 2],
+                images: &[],
+                image_formats: &[],
+                tile: true,
+            };
+            assert_eq!(program.evaluate(&context, &mut EvaluationState::default()).unwrap(), Value::Bool(mask == 0), "{name} mask {mask}");
+        }
+    }
+}
+
+#[test]
 fn bundled_library_has_complete_bodies_and_current_export_metadata() {
-    let bytes = include_bytes!("../../../assets/sbs/functions.sbs");
+    let archive = materialcraft_formats::project::unpack(include_bytes!("../../../assets/sbs/functions.mcraft")).unwrap();
+    let bytes = archive.xml().unwrap();
     let read = read_sbs(bytes, "functions.sbs", &|_| None).unwrap();
     let xml = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
 

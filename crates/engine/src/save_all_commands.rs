@@ -16,8 +16,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "file.saveAll",
         "Save all",
         ["File"],
-        None,
-        "{} saves every modified package that has a file; returns the saved paths, the packages that still need Save as (no file yet), and any that failed",
+        Some("Ctrl+Shift+S"),
+        "{} saves every modified package with a writable path and lists saved paths, packages needing Save as, and failures",
         has_package,
         save_all
     )]
@@ -43,8 +43,7 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
 
     let (mut saved, mut without_file, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     for (document, name, path) in modified {
-        // A package from a library alias or with no file yet needs a name chosen in Save as
-        let Some(path) = path.filter(|path| !path.contains("://")) else {
+        let Some(path) = path.filter(|path| crate::file_cmds::check_save_path(path).is_ok()) else {
             without_file.push(name);
             continue;
         };

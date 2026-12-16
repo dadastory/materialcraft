@@ -1,226 +1,187 @@
-use super::navigation::{add_node_near_selection, view_center};
-use crate::{MaterialCraftApp, i18n::tr, theme::Tokens};
-use egui::Ui;
-use egui_phosphor::regular as icon;
+use crate::{MaterialCraftApp, i18n::tr};
+use craft_behavior::IconId;
+use craft_theme::ControlSize;
+use craft_ui::{
+    bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar, ItemDisplay},
+    buttons::{IconButton, ToggleButton},
+    contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _},
+    display::{Shade, Text},
+    layout_components::Row,
+    pickers::Select,
+    runtime::commands::CommandRef,
+};
+use materialcraft_engine::core::{DEFAULT_PARENT_SIZE, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
 use serde_json::json;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+const ALIGN_MODES: [&str; 6] = ["left", "top", "hcenter", "vcenter", "hdistribute", "vdistribute"];
+
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
     let pattern = !function && crate::pattern::active(app);
-    let function_target = app.function_editor.as_ref().and_then(|editor| editor.command_target());
-    let selection: Vec<u64> = if pattern {
+    let selection = selection(app, function, pattern);
+    let center = crate::annotation::camera(app).center;
+    let actions = [
+        ("graph.frame.add", annotation_frame(app, &selection)),
+        ("graph.comment.add", json!({})),
+        ("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})),
+    ];
+
+    let mut frame_all = false;
+    // Small controls: production's graph toolbars set their many icon buttons at a 24 px pitch
+    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).control_size(ControlSize::Sm).trailing(|ui, _| trailing(app, ui, pattern)).show(ui, |ui, _| {
+        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
+        frame_all = frame.show(ui).clicked();
+
+        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
+        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
+        let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
+        BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
+    });
+    if frame_all {
+        app.ui.frame_all = true;
+    }
+
+    {
+        let groups = if function {
+            function_items(app)
+        } else if pattern {
+            vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
+        } else {
+            atomic_items()
+        };
+        let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm);
+        let bar = if function || pattern { bar } else { bar.trailing(|ui, _| parent_size(app, ui)) };
+        bar.show(ui, |ui, _| {
+            let items = groups.iter().enumerate().flat_map(|(section, group)| {
+                group.iter().map(move |(def, text)| {
+                    let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
+                    match text {
+                        Some(text) => item.display(ItemDisplay::Text).painted(*text),
+                        None => item,
+                    }
+                })
+            });
+            // Tool-sized icons, as large as the Add node menu rows' (review on #347).
+            BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
+        });
+    }
+}
+
+fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> Vec<u64> {
+    if pattern {
         app.pattern_editor.as_ref().map(|editor| editor.selection.iter().copied().map(u64::from).collect()).unwrap_or_default()
     } else if function {
         app.function_editor.as_ref().map(|editor| editor.selection.iter().copied().map(u64::from).collect()).unwrap_or_default()
     } else {
         app.session.selection.iter().map(|id| id.0).collect()
-    };
-    let graph = app.session.graph;
-    let owner = pattern.then(|| app.pattern_editor.as_ref().map(|editor| editor.node.0)).flatten();
-    row(ui, |ui| {
-        let b = button;
-        if common(app, ui, selection.len(), || {
-            let mut parameters = json!({"graph": graph, "ids": selection});
-            if let Some(owner) = owner {
-                parameters["pattern"] = json!(owner);
-            }
-            if let Some(target) = &function_target {
-                parameters["function"] = json!(target);
-            }
-            parameters
-        }) {
-            app.ui.frame_all = true;
-        }
-        {
-            ui.separator();
-            if b(ui, icon::SELECTION, tr("Add frame around the selection")) {
-                let parameters = annotation_frame(app, &selection);
-                app.run("graph.frame.add", parameters);
-            }
-            if b(ui, icon::NOTE, tr("Add comment")) {
-                app.run("graph.comment.add", json!({}));
-            }
-            if b(ui, icon::MAP_PIN, tr("Add navigation pin")) {
-                let center = view_center(app);
-                app.run("graph.pin.add", json!({"at": [center.x, center.y]}));
-            }
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if super::subgraph_navigation::can_return(app) {
-                if b(ui, icon::ARROW_BEND_UP_LEFT, tr("Return to parent graph")) {
-                    crate::menus::invoke(app, ui.ctx(), "ui.graph.parent");
-                }
-                ui.label(super::subgraph_navigation::breadcrumb(app));
-            }
-            if pattern {
-                if app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
-                    ui.label(tr("Set a node as the root"));
-                }
-            } else {
-                thumbnails(app, ui);
-                if !function {
-                    parent_size(app, ui);
-                }
-            }
-        });
-    });
-
-    // A second row inserts nodes with one click, like the Library's most common entries
-    if !pattern {
-        row(ui, |ui| quick_nodes(app, ui, function));
     }
 }
 
-/// The atomic nodes of a graph, or the common nodes of a Function canvas, as one-click buttons
-fn quick_nodes(app: &mut MaterialCraftApp, ui: &mut Ui, function: bool) {
-    if function {
-        let available = crate::function::library::available_operations(app);
-        for (index, group) in crate::function::library::QUICK.iter().enumerate() {
-            if index > 0 {
-                ui.separator();
-            }
-            for (operation, glyph) in *group {
-                let label = materialcraft_engine::nodes::function::definition(operation).map_or(*operation, |definition| definition.label);
-                // "New … node" keeps the button apart from the canvas nodes of the same name
-                let tooltip = crate::i18n::trf("New {node} node", &[("node", &tr(label))]);
-                if ui.add_enabled_ui(available.contains(operation), |ui| button(ui, glyph, &tooltip)).inner {
-                    crate::function::library::add_near_selection(app, operation);
-                }
+fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
+    Row::new().show(ui, |ui, _| {
+        if super::subgraph_navigation::can_return(app) {
+            IconButton::command(craft_ui::primitives::IconSpec::svg(IconId::new("return_parent")), "ui.graph.parent")
+                .label(crate::i18n::tr("Return to parent graph"))
+                .show(ui);
+            let crumbs = super::subgraph_navigation::crumbs(app);
+            let picked = BreadcrumbBar::new(crate::i18n::tr("Graph path"), &crumbs).show(ui).picked;
+            if let Some(steps) = picked {
+                super::subgraph_navigation::back(app, steps);
             }
         }
-        return;
-    }
-
-    for (index, group) in ATOMIC_QUICK.iter().enumerate() {
-        if index > 0 {
-            ui.separator();
+        if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
+            Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
         }
-        for (ic, def) in *group {
-            let label = materialcraft_engine::nodes::find(def).map_or(*def, |d| d.label);
-            if button(ui, ic, tr(label)) {
-                add_node_near_selection(app, def);
-            }
-        }
-    }
-}
-
-/// The atomic nodes on the graph toolbar, in groups
-const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
-    &[
-        (icon::IMAGE, "bitmap"),
-        (icon::STACK, "blend"),
-        (icon::DROP, "blur"),
-        (icon::SHUFFLE, "channels_shuffle"),
-        (icon::CHART_LINE, "curve"),
-        (icon::WIND, "directional_blur"),
-        (icon::ARROWS_OUT_LINE_HORIZONTAL, "directional_warp"),
-        (icon::RULER, "distance"),
-        (icon::MOUNTAINS, "emboss"),
-        (icon::SQUARES_FOUR, "fx_map"),
-        (icon::ARROWS_DOWN_UP, "gradient_dynamic"),
-        (icon::GRADIENT, "gradient_map"),
-        (icon::CIRCLE_HALF, "grayscale_conversion"),
-        (icon::SWATCHES, "hsl"),
-        (icon::SLIDERS_HORIZONTAL, "levels"),
-        (icon::CUBE, "normal"),
-        (icon::CODE, "pixel_processor"),
-        (icon::BEZIER_CURVE, "svg"),
-        (icon::DIAMOND, "sharpen"),
-        (icon::TEXT_T, "text"),
-        (icon::ARROWS_CLOCKWISE, "transformation"),
-        (icon::PALETTE, "uniform"),
-        (icon::FUNCTION, "value_processor"),
-        (icon::WAVES, "warp"),
-    ],
-    &[
-        (icon::PAINT_BUCKET, "input_color"),
-        (icon::SIGN_IN, "input_grayscale"),
-        (icon::HASH, "input_value"),
-        (icon::SIGN_OUT, "output"),
-        (icon::DOT_OUTLINE, "dot"),
-    ],
-];
-
-fn row(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
-    let tokens = Tokens::get(ui.ctx());
-    egui::Frame::NONE.fill(tokens.panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            draw(ui);
-        });
     });
 }
 
-fn button(ui: &mut Ui, icon: &str, tooltip: &str) -> bool {
-    crate::widgets::icon_button(ui, icon, tooltip, false, 22.0).clicked()
-}
+fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let Ok(graph) = app.session.graph() else { return };
+    // A size read from a file may lie past the largest entry; it shows as the largest
+    let [width, height] = graph.size.map(|level| level.min(MAX_SIZE_LOG2));
+    let entries: Vec<_> = (MIN_SIZE_LOG2..=MAX_SIZE_LOG2).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
+    Row::new().show(ui, |ui, _| {
+        Text::new(tr("Parent size")).shade(Shade::Muted).show(ui);
+        let linked = app.ui.parent_size_linked;
+        let picked = Select::new(tr("Parent width"), Bind::given(width), &entries).show(ui).events;
+        let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [*value, if linked { *value } else { height }]}));
 
-fn common(app: &mut MaterialCraftApp, ui: &mut Ui, selection_count: usize, parameters: impl Fn() -> serde_json::Value) -> bool {
-    let frame = button(ui, icon::CORNERS_OUT, tr("Frame all (F)"));
-    let can_align = selection_count > 1;
-    for (icon, mode, tooltip) in [
-        (icon::ALIGN_LEFT, "left", "Align left"),
-        (icon::ALIGN_TOP, "top", "Align top"),
-        (icon::ALIGN_CENTER_HORIZONTAL, "hcenter", "Align centers horizontally"),
-        (icon::ALIGN_CENTER_VERTICAL, "vcenter", "Align centers vertically"),
-        (icon::COLUMNS, "hdistribute", "Distribute horizontally"),
-        (icon::ROWS, "vdistribute", "Distribute vertically"),
-    ] {
-        if ui.add_enabled_ui(can_align, |ui| button(ui, icon, tr(tooltip))).inner {
-            let mut parameters = parameters();
-            parameters["mode"] = json!(mode);
-            app.run("graph.align", parameters);
+        let icon = |name: &'static str| craft_ui::primitives::IconSpec::svg(IconId::new(name));
+        ToggleButton::new(tr("Lock parent width and height"), Bind::bound(&mut app.ui.parent_size_linked))
+            .icon(icon(if linked { "lock" } else { "lock_open" }))
+            .icon_only()
+            .tooltip(tr("Keep the width and height the same"))
+            .show(ui);
+        if !linked && app.ui.parent_size_linked && width != height {
+            crate::edit_commit::run_alone(app, "graph.size", json!({"log2": [width, width]}));
         }
-    }
-    ui.separator();
-    if crate::widgets::icon_button(ui, icon::GRID_FOUR, tr("Snap to grid"), app.ui.prefs.snap_to_grid, 22.0).clicked() {
-        crate::menus::invoke(app, ui.ctx(), "ui.graph.snapToGrid");
-    }
-    frame
+        let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).show(ui).events;
+        let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [if linked { *value } else { width }, *value]}));
+        let reset = tr("Reset parent size to 256 × 256");
+        if IconButton::new(icon("undo")).label(reset).tooltip(reset).show(ui).clicked() && [width, height] != [DEFAULT_PARENT_SIZE.ilog2(); 2] {
+            crate::edit_commit::run_alone(app, "graph.size", json!({"width": DEFAULT_PARENT_SIZE, "height": DEFAULT_PARENT_SIZE}));
+        }
+    });
 }
 
-fn thumbnails(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let thumbnails = app.ui.prefs.thumbnails;
-    if crate::widgets::icon_button(ui, icon::IMAGE, tr("Show node thumbnails"), thumbnails, 22.0).clicked() {
-        app.ui.prefs.thumbnails = !thumbnails;
-    }
+/// A quick node's toolbar item: its node, and the short text its button paints where it shows no icon.
+type QuickItem = (&'static str, Option<&'static str>);
+
+fn atomic_items() -> Vec<Vec<QuickItem>> {
+    ATOMIC_QUICK.iter().map(|group| group.iter().map(|(def, _)| (*def, None)).collect()).collect()
 }
 
-/// "Parent size: [1024 ▾] × [1024 ▾]"
-fn parent_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let Ok(g) = app.session.graph() else { return };
-
-    let [w, h] = g.size;
-    let mut nw = w;
-    let mut nh = h;
-    let combo = |ui: &mut Ui, id: &str, v: &mut u32| {
-        let r = egui::ComboBox::from_id_salt(id).width(64.0).selected_text(format!("{}", 1u32 << *v)).show_ui(ui, |ui| {
-            for l in 4..=13u32 {
-                ui.selectable_value(v, l, format!("{}", 1u32 << l));
-            }
-        });
-        crate::widgets::name(&r.response, egui::Role::ComboBox, if id == "parent-w" { "Parent width" } else { "Parent height" });
+fn function_items(app: &MaterialCraftApp) -> Vec<Vec<QuickItem>> {
+    use crate::function::library::QuickFace;
+    let available = crate::function::library::available_operations(app);
+    let item = |(operation, face): &(&'static str, QuickFace)| {
+        available.contains(operation).then_some((*operation, if let QuickFace::Text(text) = face { Some(*text) } else { None }))
     };
-
-    combo(ui, "parent-h", &mut nh);
-    ui.label("x");
-    combo(ui, "parent-w", &mut nw);
-    ui.label(egui::RichText::new(tr("Parent size:")).color(Tokens::get(ui.ctx()).text_dim));
-    if (nw, nh) != (w, h) {
-        app.run("graph.size", json!({"log2": [nw, nh]}));
-    }
+    crate::function::library::QUICK.iter().map(|group| group.iter().filter_map(item).collect()).collect()
 }
 
 fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Value {
-    let camera = crate::annotation::camera(app);
-    let camera = super::GraphCamera { origin: app.graph.view.min, pan: camera.pan.into(), zoom: camera.zoom };
-    let bounds = app.graph.rects.iter().filter(|(id, _)| selection.contains(&id.0)).fold(egui::Rect::NOTHING, |bounds, (_, rect)| bounds.union(*rect));
+    if selection.is_empty() {
+        return json!({});
+    }
+    let picked: std::collections::HashSet<_> = selection.iter().copied().collect();
+    let bounds = app.graph.rects.iter().filter(|(id, _)| picked.contains(&id.0)).fold(egui::Rect::NOTHING, |bounds, (_, rect)| bounds.union(*rect));
     if !bounds.is_finite() {
         return json!({});
     }
-
-    let start = camera.to_graph(bounds.min);
-    let size = bounds.size() / camera.zoom;
-    json!({"rect": [start.x - 24.0, start.y - 44.0, size.x + 48.0, size.y + 68.0]})
+    let view = crate::annotation::camera(app);
+    let start = view.to_doc(bounds.min);
+    let size = bounds.size() / view.zoom as f32;
+    json!({"rect": [start.x as f32 - 24.0, start.y as f32 - 44.0, size.x + 48.0, size.y + 68.0]})
 }
+
+/// The quick atomic nodes and their icons, by toolbar section; the command catalog reads it too.
+pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
+    &[
+        ("bitmap", "image"),
+        ("blend", "layers"),
+        ("blur", "droplet"),
+        ("channels_shuffle", "shuffle"),
+        ("curve", "chart_line"),
+        ("directional_blur", "wind"),
+        ("directional_warp", "arrows-out-line-horizontal"),
+        ("distance", "ruler"),
+        ("emboss", "mountains"),
+        ("fx_map", "layout_grid"),
+        ("gradient_dynamic", "swap_vertical"),
+        ("gradient_map", "adjustment_gradient_map"),
+        ("grayscale_conversion", "contrast"),
+        ("hsl", "swatch_book"),
+        ("levels", "adjustments"),
+        ("normal", "web_colors"),
+        ("pixel_processor", "code"),
+        ("svg", "spline"),
+        ("sharpen", "diamond"),
+        ("text", "text"),
+        ("transformation", "refresh"),
+        ("uniform", "palette"),
+        ("value_processor", "function"),
+        ("warp", "waves"),
+    ],
+    &[("input_color", "paint_bucket"), ("input_grayscale", "sign-in"), ("input_value", "hash"), ("output", "sign-out"), ("dot", "dot-outline")],
+];

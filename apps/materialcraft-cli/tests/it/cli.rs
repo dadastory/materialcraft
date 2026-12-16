@@ -192,9 +192,16 @@ fn an_output_that_would_replace_an_input_is_refused_without_in_place() {
     let before = std::fs::read(&source).unwrap();
     let again = dir.join(".").join("a.sbs");
     let again = again.to_str().unwrap();
-    for args in
-        [vec!["run", a, "graph.cook", "-o", a], vec!["run", a, "graph.cook", "-o", again], vec!["publish", a, a, "--graph", "0"], vec!["render", a, again]]
-    {
+    // Without its extension, `-o` names the same file: the engine appends `.sbs` (`package_path`)
+    let stem = dir.join("a");
+    let stem = stem.to_str().unwrap();
+    for args in [
+        vec!["run", a, "graph.cook", "-o", a],
+        vec!["run", a, "graph.cook", "-o", again],
+        vec!["run", a, "graph.cook", "-o", stem],
+        vec!["publish", a, a, "--graph", "0"],
+        vec!["render", a, again],
+    ] {
         let message = usage_error(&args);
         assert!(message.contains("would replace"), "{args:?}: {message}");
     }
@@ -285,4 +292,40 @@ fn a_closed_stdout_is_not_an_error() {
     assert_eq!(materialcraft_cli::run(["commands"], &mut Closed, &mut err), 0);
     assert_eq!(materialcraft_cli::run(["--help"], &mut Closed, &mut err), 0);
     assert!(err.is_empty());
+}
+
+/// The checks added with the clap port: a template the engine doesn't make, a displacement scale
+/// without MaterialX, `--when-closed` with a window it can't use, and `--full` on a material.
+/// Each is refused before anything is written, except the `cook --full` refusal, which is a command failure.
+#[test]
+fn the_port_checks_refuse_before_any_file_is_written() {
+    let dir = workdir("port-checks");
+    let source = package(&dir, "a.sbs");
+    let a = source.to_str().unwrap();
+    let out = dir.join("out.sbs");
+    let out = out.to_str().unwrap();
+    assert!(usage_error(&["new", "bogus", out]).contains("is not a template"));
+    assert!(usage_error(&["export", a, "dir", "--displacement-scale", "2"]).contains("MaterialX"));
+    assert!(usage_error(&["mcp", "--when-closed", "later"]).contains("launch, headless or error"));
+    assert!(usage_error(&["mcp", "--headless", "--when-closed", "error"]).contains("--when-closed"));
+    assert!(usage_error(&["mcp", "--bridge", "9878", "--when-closed", "error"]).contains("--when-closed"));
+    let got = invoke(["cook", a, "--full", "--size", "16"]);
+    assert_eq!(got.code, 1, "{}", got.err);
+    assert!(got.err.contains("--full applies to a graph cook"), "{}", got.err);
+    assert!(!dir.join("out.sbs").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `--format` takes the engine's spellings: a leading dot and any case, as the request accepted before.
+#[test]
+fn export_format_accepts_a_leading_dot_and_any_case() {
+    let dir = workdir("format-case");
+    let source = package(&dir, "a.sbs");
+    let folder = dir.join("out");
+    std::fs::create_dir_all(&folder).unwrap();
+    let got = invoke([OsString::from("export"), source.into(), folder.clone().into(), "--format".into(), ".PNG".into(), "--size".into(), "16".into()]);
+    assert_eq!(got.code, 0, "{}", got.err);
+    let wrote_png = std::fs::read_dir(&folder).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x.eq_ignore_ascii_case("png")));
+    assert!(wrote_png, "a png is written for --format .PNG");
+    std::fs::remove_dir_all(dir).unwrap();
 }

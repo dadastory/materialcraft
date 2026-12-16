@@ -1,12 +1,12 @@
 use super::ExplorerTarget;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ExplorerState {
     pub selected: Option<ExplorerTarget>,
-    pub rename: Option<(ExplorerTarget, String)>,
-    /// The pointer was over the Explorer last frame, so Enter, F2 and Delete act on its selection
+    /// The rows whose children are hidden; session only
     #[serde(skip)]
-    pub hovered: bool,
+    pub closed: HashSet<ExplorerTarget>,
 }

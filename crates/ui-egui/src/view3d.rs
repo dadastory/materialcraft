@@ -11,11 +11,13 @@ mod display_bar;
 mod frame;
 mod frame_job;
 mod frame_scene;
+#[cfg(not(target_arch = "wasm32"))]
+mod gpu_view;
 mod menus;
 mod navigation;
 mod output;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::displayed_mesh;
+pub(crate) use output::{RenderExport, displayed_mesh, poll_render};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;
@@ -28,29 +30,34 @@ mod subject;
 mod tool;
 mod tool_strip;
 mod view3d_state;
+#[cfg(not(target_arch = "wasm32"))]
+mod viewport_job;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use craft_behavior::GesturePhase;
+use craft_ui::canvas::{Canvas, NavigationOptions, PasteboardColor, ToolHost, tool_pass};
+use craft_ui::contract::{LeastWidth, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::display::{Picture, PictureSize};
+use craft_ui::layout_components::{Row, Stack};
+use craft_ui::list::ThumbAspect;
+use craft_ui::runtime::env::Env;
+use craft_ui::sections::DropAction;
+use craft_ui::style::{StyleCx, TypeRole};
+use egui::{Align2, Rect, Ui, UiBuilder, pos2, vec2};
 use materialcraft_engine::view_cmds::SCENES;
 use serde_json::json;
 
-pub use frame::SETTLE;
 pub use subject::Subject;
 pub use tool::Tool;
 pub use view3d_state::View3dState;
 
 use crate::MaterialCraftApp;
+use crate::commands::VIEW3D_SCOPE;
+use crate::data_colors::ViewportInk;
+use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
-use crate::theme::Tokens;
-
-/// Height of the bar under the picture: its controls and the margin around them
-const DISPLAY_BAR_HEIGHT: f32 = 26.0;
-const MIN_PICTURE_HEIGHT: f32 = 40.0;
-/// The narrowest the picture gets beside the scene browser
-const MIN_PICTURE_WIDTH: f32 = 160.0;
-/// What shows around a picture that does not fill the view
-const SURROUND: Color32 = Color32::from_rgb(0x1b, 0x1c, 0x1e);
+use crate::view_lettering;
 
 /// The name of the shown mesh: a loaded mesh's file name, else the built-in scene's label
 pub fn scene_label(app: &MaterialCraftApp) -> String {
@@ -76,10 +83,22 @@ fn panel_context(app: &MaterialCraftApp) -> u64 {
     hasher.finish()
 }
 
+/// The frame's rect inside the area.
+pub(crate) fn picture_rect(app: &MaterialCraftApp, area: Rect) -> Rect {
+    frame::shown_rect(app, area)
+}
+
+pub(crate) use navigation::fired;
+
 /// Show a part of the 3D view in the Properties panel, until something else is selected
 pub(crate) fn inspect(app: &mut MaterialCraftApp, subject: Subject) {
     app.view3d.inspected = Some((subject, panel_context(app)));
     app.ui.dock.focus(crate::docking::Panel::Properties);
+}
+
+/// Stop showing a part of the 3D view in the Properties panel
+pub(crate) fn uninspect(app: &mut MaterialCraftApp) {
+    app.view3d.inspected = None;
 }
 
 /// The part of the 3D view the Properties panel shows, if it still shows one
@@ -113,74 +132,96 @@ fn save_default(app: &mut MaterialCraftApp) {
     }
 }
 
+/// The view: its menus and tool strip, the scene browser beside the picture, and the display bar under them.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let panel = ui.max_rect();
-    menus::show(app, ui);
-    tool_strip::show(app, ui);
+    let _ = Stack::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+        menus::show(app, ui);
+        tool_strip::show(app, ui);
 
-    // Exact rectangles inside the panel: the bar ends at the view's edge and a wide menu bar widens nothing
-    let below = ui.available_rect_before_wrap();
-    let below = Rect::from_min_max(pos2(panel.left(), below.top()), pos2(panel.right(), below.bottom()));
-    let bar_top = (below.bottom() - DISPLAY_BAR_HEIGHT).max(below.top() + MIN_PICTURE_HEIGHT.min(below.height()));
-    let browser_width = if app.view3d.scene_browser { scene_browser::WIDTH.min(below.width() - MIN_PICTURE_WIDTH).max(0.0) } else { 0.0 };
-
-    if browser_width > 0.0 {
-        let area = Rect::from_min_max(below.min, pos2(below.left() + browser_width, bar_top));
-        let mut browser_ui = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(vec2(4.0, 0.0))));
-        browser_ui.set_clip_rect(area.intersect(ui.clip_rect()));
-        scene_browser::show(app, &mut browser_ui);
-    }
-
-    let picture = Rect::from_min_max(pos2(below.left() + browser_width, below.top()), pos2(below.right(), bar_top));
-    let mut picture_ui = ui.new_child(egui::UiBuilder::new().max_rect(picture));
-    viewport(app, &mut picture_ui, picture);
-
-    let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(below.left(), bar_top), below.max)));
-    display_bar::show(app, &mut bar_ui);
-    ui.advance_cursor_after_rect(below);
+        let _ = Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+            if app.view3d.scene_browser {
+                let browser = Stack::new().sizing(Sizing::FillHeight).width(LeastWidth::SideMenu);
+                let _ = browser.pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
+                    scene_browser::show(app, ui);
+                });
+            }
+            picture(app, ui);
+        });
+        display_bar::show(app, ui);
+    });
 }
 
-/// The picture: the rendered frame, what is drawn over it, and the gestures on it
-fn viewport(app: &mut MaterialCraftApp, ui: &mut Ui, rect: Rect) {
-    let tokens = Tokens::get(ui.ctx());
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
-    crate::widgets::name(&response, egui::Role::Image, "3D view");
+/// The picture: the rendered frame on a canvas whose tool gives the gestures, the helpers over it, the notices, and
+/// the drop of a graph that applies its outputs.
+fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let mut navigation = NavigationOptions::default();
+    navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    let mut dropped = None;
 
-    let graph_hover = response.dnd_hover_payload::<crate::graph_drag_payload::GraphDragPayload>().is_some();
-    if let Some(graph) = crate::widgets::dnd_release::<crate::graph_drag_payload::GraphDragPayload>(&response)
+    let _ = Stack::new().sizing(Sizing::Fill).command_scope(VIEW3D_SCOPE).show(ui, |ui, _| {
+        let slot = DropAction::new(|_: &GraphDragPayload| true).sizing(Sizing::Fill).show(ui, |ui, _| {
+            let accepting = DropAction::<GraphDragPayload>::accepting(ui);
+            let _ = Canvas::new(tr("3D view")).pasteboard(PasteboardColor::DarkGray).navigation(navigation).show(ui, |ui, body| {
+                // The body runs once more to measure: only the pass with a canvas has a tool host to run.
+                let Some(pass) = tool_pass(&body.env) else { return };
+                let ctx = ui.ctx().clone();
+                let rect = body.rect;
+                app.view3d.viewport = Some(rect);
+
+                let mut tool = navigation::tool_for(app, &ctx, rect);
+                let reply = ToolHost::new().run(ui, &pass, &mut tool);
+                let wheeled = tool.wheeled;
+                let moving = wheeled || reply.gesture.is_some_and(|phase| matches!(phase, GesturePhase::Begin | GesturePhase::Update));
+                frame::render(app, &ctx, rect, moving);
+
+                let env = Env::of(ui);
+                let style_cx = StyleCx::of_env(&ctx, &env);
+                let ink = style_cx.token_group::<ViewportInk>();
+                let typography = &style_cx.tokens.tokens().typography;
+                let (caption, body_style) = (typography.get(TypeRole::Caption), typography.get(TypeRole::Body));
+
+                let area = frame::shown_rect(app, rect);
+                let prepared = overlays::prepare(app, area, rect, ctx.pixels_per_point());
+                let texture = app.view3d.texture();
+                let alpha = app.session.view3d.alpha_view;
+                let unassigned = app.session.material_outputs().is_empty();
+                let aspect = ThumbAspect::new(area.width().round().clamp(1.0, 65535.0) as u16, area.height().round().clamp(1.0, 65535.0) as u16);
+
+                ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+                    let _ = Picture::painter(tr("Rendered frame"), aspect, |painter, shown| {
+                        if let Some(texture) = texture {
+                            painter.painter.image(texture, shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+                        }
+                        if let Some(prepared) = &prepared {
+                            overlays::paint(painter, &ink, caption, prepared, rect, area);
+                        }
+                        let mut top = caption.line_height / 2.0;
+                        let mut notice = |text: &str, style: craft_theme::TypeStyle| {
+                            view_lettering::write(painter, &ink, rect.center_top() + vec2(0.0, top), Align2::CENTER_TOP, text, style, false);
+                            top += style.line_height;
+                        };
+                        if alpha {
+                            notice(tr("Alpha channel"), caption);
+                        }
+                        if unassigned {
+                            notice(tr("Assign an image with View in 3D view, or connect Output nodes with material usages"), caption);
+                        }
+                        if accepting {
+                            notice(tr("Drop to apply graph outputs"), body_style);
+                        }
+                    })
+                    .extent(PictureSize::Fill)
+                    .show(ui);
+                });
+            });
+        });
+        dropped = slot.output.dropped;
+    });
+
+    if let Some(graph) = dropped
         && (graph.document == app.session.document_id || app.run("package.activate", json!({"document": graph.document})).is_some())
     {
         app.run("view.3d.outputs", json!({"graph": graph.name}));
-    }
-
-    let moving = navigation::handle(app, ui, &response, frame::shown_rect(app, rect));
-    frame::render(app, ui.ctx(), rect, moving || response.is_pointer_button_down_on());
-
-    let painter = ui.painter_at(rect);
-    let area = frame::shown_rect(app, rect);
-    painter.rect_filled(rect, 0.0, SURROUND);
-    if let Some(texture) = &app.view3d.tex {
-        painter.image(texture.id(), area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    }
-    overlays::paint(app, ui, rect, area);
-
-    let notice = egui::FontId::proportional(11.0);
-    if app.session.view3d.alpha_view {
-        painter.text(rect.center_top() + vec2(0.0, 6.0), egui::Align2::CENTER_TOP, tr("Alpha channel"), notice.clone(), tokens.viewport_text);
-    }
-    if app.session.material_maps().is_empty() {
-        let hint = tr("Assign an image with View in 3D view, or connect Output nodes with material usages");
-        painter.text(rect.center_top() + vec2(0.0, 20.0), egui::Align2::CENTER_TOP, hint, notice, tokens.viewport_text);
-    }
-    if graph_hover {
-        painter.rect_stroke(rect.shrink(2.0), 4.0, egui::Stroke::new(2.0, tokens.accent), egui::StrokeKind::Inside);
-        painter.text(
-            rect.center_top() + vec2(0.0, 38.0),
-            egui::Align2::CENTER_TOP,
-            tr("Drop to apply graph outputs"),
-            egui::FontId::proportional(13.0),
-            tokens.viewport_text,
-        );
     }
 }
 

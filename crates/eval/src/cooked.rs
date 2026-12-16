@@ -7,12 +7,31 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default)]
 pub struct Cooked {
     pub nodes: BTreeMap<NodeId, NodeResult>,
+    /// Authored Parent Size when these pixels were generated
+    pub parent_size: Option<[u32; 2]>,
+    /// Completed device operations across this graph and its instances, excluding cache hits.
+    pub gpu_work: crate::GpuWork,
+    pub preview_cache: crate::PreviewCache,
+    pub preview_source: Option<std::sync::Arc<crate::PreviewSource>>,
+    pub preview_plan: Option<std::sync::Arc<crate::PreviewPlan>>,
+    pub preview_sampling: Option<std::sync::Arc<crate::PreviewSampling>>,
     /// Total wall time of the cook in milliseconds
     pub ms: f32,
     pub cancelled: bool,
+    /// Previous kernel costs retained by cache hits for this graph.
+    pub scheduling_ms: BTreeMap<NodeId, f32>,
 }
 
 impl Cooked {
+    /// Measured work for scheduling a subsequent cook. A cache hit has no kernel time.
+    pub fn node_times(&self) -> BTreeMap<NodeId, f32> {
+        self.scheduling_ms
+            .iter()
+            .map(|(id, ms)| (*id, *ms))
+            .chain(self.nodes.iter().filter(|(_, node)| node.ms > 0.0).map(|(id, node)| (*id, node.ms)))
+            .collect()
+    }
+
     /// Output `port` of node `id`
     pub fn image(&self, id: NodeId, port: usize) -> Option<&Image> {
         self.nodes.get(&id).and_then(|result| result.outputs.get(port)).and_then(crate::NodeOutput::as_image)

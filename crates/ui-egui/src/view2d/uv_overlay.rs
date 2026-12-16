@@ -3,7 +3,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
+use craft_behavior::CanvasView;
+use craft_behavior::kurbo::Point;
+use craft_theme::Rgba;
+use craft_ui::primitives::ContentPainterCx;
+use craft_ui::style::rgba_color;
+use egui::{Pos2, Rect, Shape, Stroke, pos2};
 
 use crate::MaterialCraftApp;
 
@@ -57,16 +62,18 @@ fn triangle_edges(uv: impl Fn(usize) -> Option<[f32; 2]>, indices: &[u32]) -> Ve
     edges
 }
 
-/// Draw `edges` over the image `tile`, leaving out the ones outside `clip`
-pub(super) fn paint(painter: &Painter, edges: &[[Pos2; 2]], tile: Rect, clip: Rect, color: Color32) {
-    let on_screen = |uv: Pos2| pos2(tile.left() + uv.x * tile.width(), tile.top() + uv.y * tile.height());
-    let stroke = Stroke::new(1.0, color.gamma_multiply(EDGE_OPACITY));
+/// Draw `edges` over an image of `size` pixels shown through `view` (document units are image pixels), leaving out
+/// the ones outside the view
+pub(super) fn paint(painter: &ContentPainterCx<'_>, view: &CanvasView, edges: &[[Pos2; 2]], size: [u32; 2], color: Rgba) {
+    let [width, height] = size.map(f64::from);
+    let on_screen = |uv: Pos2| view.to_screen(Point::new(f64::from(uv.x) * width, f64::from(uv.y) * height));
+    let stroke = Stroke::new(1.0, rgba_color(color).gamma_multiply(EDGE_OPACITY));
     let lines = edges.iter().filter_map(|[start, end]| {
         let (start, end) = (on_screen(*start), on_screen(*end));
-        Rect::from_two_pos(start, end).intersects(clip).then(|| Shape::line_segment([start, end], stroke))
+        Rect::from_two_pos(start, end).intersects(view.rect).then(|| Shape::line_segment([start, end], stroke))
     });
 
-    painter.extend(lines);
+    painter.data_shapes(lines);
 }
 
 #[cfg(test)]

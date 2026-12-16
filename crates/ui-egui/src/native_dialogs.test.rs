@@ -1,10 +1,24 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use craft_host::{FileFilter, PickKind, ScriptedFiles};
+use craft_ui::shell::embed::CloseDecision;
+use egui_kittest::kittest::Queryable as _;
+
 use super::*;
 use crate::UiState;
 use crate::unsaved::Guarded;
-use craft_dialogs::Request;
 
 fn app() -> MaterialCraftApp {
     MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default())
+}
+
+/// An app whose file service keeps each pick open until the test answers it
+fn scripted() -> (MaterialCraftApp, Arc<ScriptedFiles>) {
+    let files = Arc::new(ScriptedFiles::held());
+    let mut app = app();
+    app.host = Arc::new(app.host.with_files(files.clone()));
+    (app, files)
 }
 
 #[test]
@@ -22,78 +36,82 @@ fn exported_log_keeps_events_and_strips_raw_document_details() {
     assert!(!report.contains("/home/person"));
 }
 
-/// Answer every queued dialog with `answer` and collect what was asked
-fn answer_all(app: &mut MaterialCraftApp, answer: impl Fn() -> Answer + 'static) -> Vec<Request> {
-    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let log = asked.clone();
-    app.dialogs.set_override(Some(Box::new(move |request: &Request| {
-        log.borrow_mut().push(request.clone());
-        answer()
-    })));
-    app.dialogs.show_pending(None::<&eframe::Frame>);
+/// Answer every open pick with `picked`, apply the answers as a frame does, and return what was asked
+fn answer_all(app: &mut MaterialCraftApp, files: &ScriptedFiles, picked: Picked) -> Vec<PickRequest> {
+    while files.answer(picked.clone()).is_some() {}
     poll(app);
-    asked.take()
+    files.requests()
 }
 
-fn temp(name: &str) -> std::path::PathBuf {
+fn opened(path: &Path) -> Picked {
+    Picked::Paths(vec![path.to_path_buf()])
+}
+
+fn saved(path: &Path) -> Picked {
+    Picked::Saved { path: path.to_path_buf(), file_type: None }
+}
+
+/// The filters a pick offers for a filter list of the app
+fn as_filters<N: Into<String>>(filters: Vec<(N, &'static [&'static str])>) -> Vec<FileFilter> {
+    filters.into_iter().map(|(name, extensions)| FileFilter::new(name, extensions)).collect()
+}
+
+fn temp(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("mc-dialogs-{}-{name}", std::process::id()))
 }
 
 #[test]
 fn package_dialogs_keep_both_project_formats() {
     for (command, open) in [("file.open", true), ("file.saveAs", false), ("file.saveCopyAs", false)] {
-        let mut app = app();
+        let (mut app, files) = scripted();
 
-        crate::windows::file_action(&mut app, &egui::Context::default(), command);
-        let asked = answer_all(&mut app, || Answer::Cancelled);
+        crate::windows::file_action(&mut app, command);
+        let asked = answer_all(&mut app, &files, Picked::Cancelled);
 
-        let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-        let expected: Vec<_> =
-            crate::windows::package_filters(open, false).into_iter().map(|(name, extensions)| craft_dialogs::Filter::new(name, extensions)).collect();
-        assert_eq!(dialog.filters, expected, "{command}");
+        let [request] = asked.as_slice() else { panic!("{asked:?}") };
+        assert_eq!(request.filters, as_filters(crate::windows::package_filters(open, false)), "{command}");
+        assert_eq!(request.kind, if open { PickKind::Open } else { PickKind::Save }, "{command}");
     }
 }
 
 #[test]
 fn archive_save_dialog_keeps_the_mcraft_default() {
     for command in ["file.saveAs", "file.saveCopyAs"] {
-        let mut app = app();
+        let (mut app, files) = scripted();
         app.session.path = Some("project.mcraft".into());
 
-        crate::windows::file_action(&mut app, &egui::Context::default(), command);
-        let asked = answer_all(&mut app, || Answer::Cancelled);
+        crate::windows::file_action(&mut app, command);
+        let asked = answer_all(&mut app, &files, Picked::Cancelled);
 
-        let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-        assert_eq!(dialog.file_name.as_deref(), Some(format!("{}.mcraft", app.session.pkg.name).as_str()));
-        assert_eq!(dialog.filters.first(), Some(&craft_dialogs::Filter::new("MaterialCraft Project (*.mcraft)", &["mcraft"])));
+        let [request] = asked.as_slice() else { panic!("{asked:?}") };
+        assert!(request.file_name.as_deref().is_some_and(|name| name.ends_with(".mcraft")), "{command}: {:?}", request.file_name);
+        assert_eq!(request.filters.first().map(|filter| filter.extensions.clone()), Some(vec!["mcraft".to_string()]), "{command}");
     }
 }
 
 #[test]
 fn bitmap_dialog_keeps_the_supported_format_filters() {
-    let mut app = app();
+    let (mut app, files) = scripted();
 
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.importBitmap");
-    let asked = answer_all(&mut app, || Answer::Cancelled);
+    crate::windows::file_action(&mut app, "file.importBitmap");
+    let asked = answer_all(&mut app, &files, Picked::Cancelled);
 
-    let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-    let expected: Vec<_> = crate::windows::resource_filters(false).into_iter().map(|(name, extensions)| craft_dialogs::Filter::new(name, extensions)).collect();
-    assert_eq!(dialog.filters, expected);
+    let [request] = asked.as_slice() else { panic!("{asked:?}") };
+    assert_eq!(request.filters, as_filters(crate::windows::resource_filters(false)));
 }
 
 #[test]
 fn a_picked_archive_saves_and_reopens_with_resources() {
     for copy in [false, true] {
-        let mut app = app();
+        let (mut app, files) = scripted();
         let image = png(&format!("archive-{copy}.png"));
         app.run("file.importBitmap", json!({"path": image})).unwrap();
         app.session.path = Some("original.mcraft".into());
         let original = app.session.pkg.clone();
         let path = temp(&format!("archive-{copy}.mcraft"));
-        let target = path.clone();
 
-        crate::windows::file_action(&mut app, &egui::Context::default(), if copy { "file.saveCopyAs" } else { "file.saveAs" });
-        answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+        crate::windows::file_action(&mut app, if copy { "file.saveCopyAs" } else { "file.saveAs" });
+        answer_all(&mut app, &files, saved(&path));
 
         assert!(path.exists());
         assert_eq!(app.session.modified, copy);
@@ -102,11 +120,10 @@ fn a_picked_archive_saves_and_reopens_with_resources() {
             assert!(app.ui.recent.is_empty());
         }
 
-        crate::windows::file_action(&mut app, &egui::Context::default(), "file.open");
-        let target = path.clone();
-        answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+        crate::windows::file_action(&mut app, "file.open");
+        answer_all(&mut app, &files, opened(&path));
 
-        assert_eq!(app.session.path.as_deref().map(std::path::PathBuf::from), std::fs::canonicalize(&path).ok());
+        assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
         assert_eq!(app.session.pkg.resources.len(), original.resources.len());
         assert_eq!(app.session.pkg.resources.last().unwrap().bytes, original.resources.last().unwrap().bytes);
         assert!(app.toasts.iter().all(|toast| !toast.error));
@@ -119,7 +136,7 @@ fn a_picked_archive_saves_and_reopens_with_resources() {
 fn resource_dialogs_keep_the_originating_package_and_folder() {
     for vector in [false, true] {
         for closed in [false, true] {
-            let mut app = app();
+            let (mut app, files) = scripted();
             let document = app.session.document_id;
             app.run("folder.create", json!({"parent": "Resources", "name": "Imported"})).unwrap();
             let nodes = app.session.graph().unwrap().nodes.len();
@@ -131,20 +148,17 @@ fn resource_dialogs_keep_the_originating_package_and_folder() {
                 png(&format!("resource-{closed}.png"))
             };
 
-            crate::windows::import_resource_into(&mut app, &egui::Context::default(), vector, "Resources/Imported");
-            assert_eq!(app.dialogs.queued(), 1);
+            crate::windows::import_resource_into(&mut app, vector, "Resources/Imported");
+            assert_eq!(files.open(), 1);
             app.run("file.newPackage", json!({})).unwrap();
             let other = app.session.document_id;
             if closed {
                 app.run("package.close", json!({"document": document, "discard": true})).unwrap();
             }
-            let target = path.clone();
-            let asked = answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+            let asked = answer_all(&mut app, &files, opened(&path));
 
-            let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-            let expected: Vec<_> =
-                crate::windows::resource_filters(vector).into_iter().map(|(name, extensions)| craft_dialogs::Filter::new(name, extensions)).collect();
-            assert_eq!(dialog.filters, expected);
+            let [request] = asked.as_slice() else { panic!("{asked:?}") };
+            assert_eq!(request.filters, as_filters(crate::windows::resource_filters(vector)));
             assert!(app.session.package(other).unwrap().resources.is_empty());
             if closed {
                 assert_eq!(app.session.document_id, other);
@@ -165,26 +179,25 @@ fn resource_dialogs_keep_the_originating_package_and_folder() {
 
 #[test]
 fn save_as_writes_the_package_and_adds_it_to_recent() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let path = temp("saved.sbs");
-    assert!(crate::windows::file_action(&mut app, &egui::Context::default(), "file.saveAs"));
-    let target = path.clone();
-    let asked = answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
-    let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-    assert!(matches!(dialog.kind, craft_dialogs::Kind::Save));
-    assert_eq!(dialog.file_name.as_deref(), Some(format!("{}.sbs", app.session.pkg.name).as_str()));
+    assert!(crate::windows::file_action(&mut app, "file.saveAs"));
+    let asked = answer_all(&mut app, &files, saved(&path));
+    let [request] = asked.as_slice() else { panic!("{asked:?}") };
+    assert_eq!(request.kind, PickKind::Save);
+    assert_eq!(request.file_name.as_deref(), Some(format!("{}.sbs", app.session.pkg.name).as_str()));
     assert!(path.exists());
     assert!(!app.ui.recent.is_empty());
-    assert_eq!(app.session.path.as_deref().map(std::path::PathBuf::from), std::fs::canonicalize(&path).ok());
+    assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
     std::fs::remove_file(path).ok();
 }
 
 #[test]
 fn a_canceled_dialog_changes_nothing() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let before = app.session.pkg.clone();
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.saveAs");
-    let asked = answer_all(&mut app, || Answer::Cancelled);
+    crate::windows::file_action(&mut app, "file.saveAs");
+    let asked = answer_all(&mut app, &files, Picked::Cancelled);
     assert_eq!(asked.len(), 1);
     assert_eq!(app.session.pkg, before);
     assert!(app.toasts.is_empty());
@@ -192,75 +205,88 @@ fn a_canceled_dialog_changes_nothing() {
 
 #[test]
 fn an_unavailable_dialog_reports_why() {
-    let mut app = app();
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.saveAs");
-    answer_all(&mut app, || Answer::Unavailable("no display".into()));
+    let (mut app, files) = scripted();
+    crate::windows::file_action(&mut app, "file.saveAs");
+    answer_all(&mut app, &files, Picked::Unavailable("no display".into()));
     assert!(app.toasts.iter().any(|toast| toast.error && toast.text.contains("no display")), "{:?}", app.toasts.len());
 }
 
 #[test]
 fn a_second_request_while_a_dialog_is_waiting_is_not_queued() {
-    let mut app = app();
-    let ctx = egui::Context::default();
-    crate::windows::file_action(&mut app, &ctx, "file.open");
-    crate::windows::file_action(&mut app, &ctx, "file.open");
-    assert_eq!(app.dialogs.queued(), 1);
+    let (mut app, files) = scripted();
+    crate::windows::file_action(&mut app, "file.open");
+    crate::windows::file_action(&mut app, "file.open");
+    assert_eq!(files.requests().len(), 1);
 }
 
 #[test]
 fn save_goes_straight_to_a_path_the_package_has() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let path = temp("direct.sbs");
     app.session.path = Some(path.display().to_string());
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.save");
-    assert_eq!(app.dialogs.queued(), 0, "no dialog for a package with a path");
+    crate::windows::file_action(&mut app, "file.save");
+    assert!(files.requests().is_empty(), "no dialog for a package with a path");
     assert!(path.exists());
     std::fs::remove_file(path).ok();
 }
 
-fn modified_app_asking_to_quit() -> MaterialCraftApp {
-    let mut app = app();
+type Shell = egui_kittest::Harness<'static, MaterialCraftApp>;
+
+/// A modified package without a path, asking to quit, in an app whose file service keeps each pick open for the test
+fn modified_app_asking_to_quit() -> (MaterialCraftApp, Arc<ScriptedFiles>) {
+    let (mut app, files) = scripted();
     app.session.modified = true;
     app.session.path = None;
     crate::unsaved::guard(&mut app, Guarded::Quit);
-    assert_eq!(app.ui.windows.unsaved, Some(Guarded::Quit));
-    app
+    assert_eq!(crate::unsaved::held(&app), Some(&Guarded::Quit));
+    (app, files)
 }
 
-fn answer_prompt_with_save(app: &mut MaterialCraftApp) {
-    let step = crate::unsaved::answer(&mut app.ui.windows.unsaved, crate::unsaved::Choice::Save);
-    let crate::unsaved::Step::Save(action) = step else { panic!("{step:?}") };
-    crate::unsaved::save_then(app, &egui::Context::default(), action);
+/// Draw the unsaved-changes prompt and answer it with its Save button
+// The prompt is drawn alone so its Save button is unambiguous; the whole window also has toolbar and File menu Save buttons.
+fn answer_prompt_with_save(app: MaterialCraftApp) -> Shell {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(700.0, 350.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .build_ui_state(|ui, app: &mut MaterialCraftApp| crate::unsaved::show(app, ui), app);
+    harness.run();
+    harness.get_by_label("Save").click();
+    harness.run();
+    harness
 }
 
 #[test]
 fn the_prompts_save_with_a_path_saves_and_runs_the_action_at_once() {
-    let mut app = modified_app_asking_to_quit();
+    let (mut app, files) = modified_app_asking_to_quit();
     let path = temp("prompt-direct.sbs");
     app.session.path = Some(path.display().to_string());
-    answer_prompt_with_save(&mut app);
-    assert_eq!(app.dialogs.queued(), 0, "no dialog for a package with a path");
+    let mut harness = answer_prompt_with_save(app);
+    let app = harness.state_mut();
+    assert!(files.requests().is_empty(), "no dialog for a package with a path");
     assert!(path.exists());
-    assert!(app.quit_confirmed);
-    assert!(app.awaiting_save.is_none());
+    assert!(crate::unsaved::held(app).is_none());
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Close);
     std::fs::remove_file(path).ok();
 }
 
 #[test]
 fn the_app_shows_a_requested_dialog_and_applies_its_answer() {
-    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|_| app());
+    let (app, files) = scripted();
+    let mut harness = egui_kittest::Harness::builder().build_eframe(move |cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
     harness.step();
     harness.step();
     let path = temp("frames.sbs");
-    let target = path.clone();
-    let ctx = harness.ctx.clone();
-    let state = harness.state_mut();
-    state.dialogs.set_override(Some(Box::new(move |_: &Request| Answer::Paths(vec![target.clone()]))));
-    crate::windows::file_action(state, &ctx, "file.saveAs");
-    assert_eq!(state.dialogs.queued(), 1);
+    crate::windows::file_action(harness.state_mut(), "file.saveAs");
+    assert_eq!(files.open(), 1);
     harness.step();
-    assert_eq!(harness.state().dialogs.queued(), 0, "the frame shows the dialog");
-    assert!(!path.exists(), "the answer is applied on the next frame");
+    assert!(!path.exists(), "nothing is written while the pick waits");
+    assert!(files.answer(saved(&path)).is_some());
+    assert!(!path.exists(), "the answer is applied by a frame");
     harness.step();
     assert!(path.exists(), "the frame applies the answer");
     std::fs::remove_file(path).ok();
@@ -273,27 +299,26 @@ fn a_picked_package_opens() {
     let document = first.session.document_id;
     assert!(save_to(&mut first, document, false, &path.display().to_string()));
 
-    let mut app = app();
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.open");
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
-    assert_eq!(app.session.path.as_deref().map(std::path::PathBuf::from), std::fs::canonicalize(&path).ok());
+    let (mut app, files) = scripted();
+    crate::windows::file_action(&mut app, "file.open");
+    answer_all(&mut app, &files, opened(&path));
+    assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
     assert!(app.toasts.iter().any(|toast| !toast.error && toast.text.starts_with("Opened")), "{}", app.toasts.len());
     std::fs::remove_file(path).ok();
 }
 
 #[test]
 fn export_material_opens_the_export_window_on_the_mcmat_tab() {
-    let mut app = app();
+    let (mut app, files) = scripted();
 
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.exportMaterial");
+    crate::windows::file_action(&mut app, "file.exportMaterial");
 
     assert!(app.ui.windows.export);
     assert_eq!(app.ui.export_tab, crate::export::ExportTab::Mcmat);
-    assert!(!app.dialogs.is_open() && app.dialogs.queued() == 0, "the window picks the destination, not a dialog of its own");
+    assert!(files.requests().is_empty() && !pending(&app), "the window picks the destination, not a dialog of its own");
 }
 
-fn png(name: &str) -> std::path::PathBuf {
+fn png(name: &str) -> PathBuf {
     use materialcraft_engine::formats::{Depth, encode};
     let image = Image::filled(4, 4, materialcraft_engine::image::Kind::Gray, [0.7; 4]);
     let path = temp(name);
@@ -303,24 +328,22 @@ fn png(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn an_imported_bitmap_joins_the_active_package() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let before = app.session.pkg.resources.len();
-    crate::windows::file_action(&mut app, &egui::Context::default(), "file.importBitmap");
+    crate::windows::file_action(&mut app, "file.importBitmap");
     let path = png("imported.png");
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+    answer_all(&mut app, &files, opened(&path));
     assert_eq!(app.session.pkg.resources.len(), before + 1);
     std::fs::remove_file(path).ok();
 }
 
 #[test]
 fn a_picked_mesh_shows_in_the_3d_view() {
-    let mut app = app();
-    crate::web_files::load_mesh(&mut app, &egui::Context::default());
+    let (mut app, files) = scripted();
+    crate::web_files::load_mesh(&mut app);
     let path = temp("mesh.obj");
     std::fs::write(&path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+    answer_all(&mut app, &files, opened(&path));
     assert!(app.session.custom_mesh.is_some());
     assert_eq!(app.session.view3d.scene, "custom");
     std::fs::remove_file(path).ok();
@@ -328,14 +351,13 @@ fn a_picked_mesh_shows_in_the_3d_view() {
 
 #[test]
 fn render_dialog_exports_the_frame_captured_before_a_scene_change() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let pixels = std::sync::Arc::new(vec![5, 19, 77, 255, 200, 40, 9, 128]);
     let path = temp("captured-render.png");
-    ask(&mut app, FileDialog::save(), Then::SaveRender(Box::new((2, 1, pixels.clone()))));
+    ask(&mut app, PickRequest::save("export"), Then::SaveRender(Box::new((2, 1, pixels.clone()))));
     app.session.view3d.scene = "sphere".into();
 
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+    answer_all(&mut app, &files, saved(&path));
 
     let written = image::load_from_memory(&std::fs::read(&path).unwrap()).unwrap().to_rgba8();
     assert_eq!((written.width(), written.height(), written.as_raw()), (2, 1, pixels.as_ref()));
@@ -346,14 +368,13 @@ fn render_dialog_exports_the_frame_captured_before_a_scene_change() {
 
 #[test]
 fn geometry_dialog_exports_the_mesh_captured_before_a_scene_change() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let mesh = std::sync::Arc::new(materialcraft_engine::geom::primitives::cube(1.0));
     let path = temp("captured-mesh.obj");
-    ask(&mut app, FileDialog::save(), Then::ExportGeometry(mesh.clone()));
+    ask(&mut app, PickRequest::save("export"), Then::ExportGeometry(mesh.clone()));
     app.session.custom_mesh = Some(("newer".into(), std::sync::Arc::new(materialcraft_engine::geom::primitives::sphere(1.0, 8, 4))));
 
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+    answer_all(&mut app, &files, saved(&path));
 
     assert_eq!(std::fs::read_to_string(&path).unwrap(), materialcraft_engine::formats::mesh::obj_text(&mesh).unwrap());
     assert_eq!(std::sync::Arc::strong_count(&mesh), 1, "the answered dialog retained the mesh");
@@ -367,19 +388,17 @@ fn export_dialogs_keep_native_non_utf8_destinations() {
     use std::os::unix::ffi::OsStringExt;
 
     for geometry in [false, true] {
-        let mut app = app();
+        let (mut app, files) = scripted();
         let filename: Vec<u8> = format!("mc-export-{}-{geometry}-", std::process::id()).into_bytes().into_iter().chain([0xff]).collect();
         let path = std::env::temp_dir().join(std::ffi::OsString::from_vec(filename));
         if geometry {
             let mesh = std::sync::Arc::new(materialcraft_engine::geom::primitives::cube(1.0));
-            ask(&mut app, FileDialog::save(), Then::ExportGeometry(mesh.clone()));
-            let target = path.clone();
-            answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+            ask(&mut app, PickRequest::save("export"), Then::ExportGeometry(mesh.clone()));
+            answer_all(&mut app, &files, saved(&path));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), materialcraft_engine::formats::mesh::obj_text(&mesh).unwrap());
         } else {
-            ask(&mut app, FileDialog::save(), Then::SaveRender(Box::new((1, 1, std::sync::Arc::new(vec![5, 19, 77, 255])))));
-            let target = path.clone();
-            answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+            ask(&mut app, PickRequest::save("export"), Then::SaveRender(Box::new((1, 1, std::sync::Arc::new(vec![5, 19, 77, 255])))));
+            answer_all(&mut app, &files, saved(&path));
             assert_eq!(image::load_from_memory(&std::fs::read(&path).unwrap()).unwrap().to_rgba8().as_raw(), &[5, 19, 77, 255]);
         }
         std::fs::remove_file(path).unwrap();
@@ -389,14 +408,13 @@ fn export_dialogs_keep_native_non_utf8_destinations() {
 #[test]
 fn the_2d_views_image_is_written_to_the_picked_file() {
     for ext in ["png", "exr"] {
-        let mut app = app();
+        let (mut app, files) = scripted();
         app.session.cook();
         crate::view2d::save_image(&mut app);
         let path = temp(&format!("view.{ext}"));
-        let target = path.clone();
-        let asked = answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
-        let Some(Request::File(dialog)) = asked.first() else { panic!("{asked:?}") };
-        assert!(dialog.file_name.as_deref().is_some_and(|name| name.ends_with(".png")));
+        let asked = answer_all(&mut app, &files, saved(&path));
+        let [request] = asked.as_slice() else { panic!("{asked:?}") };
+        assert!(request.file_name.as_deref().is_some_and(|name| name.ends_with(".png")));
         assert!(materialcraft_engine::formats::decode(&std::fs::read(&path).unwrap(), false).is_ok(), "{ext}");
         std::fs::remove_file(path).ok();
     }
@@ -404,79 +422,57 @@ fn the_2d_views_image_is_written_to_the_picked_file() {
 
 #[test]
 fn a_picked_input_image_is_bound_on_the_active_graph() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     app.run("graph.node.add", json!({"def": "input_grayscale", "params": {"identifier": "curvature"}}));
     let path = png("input.png");
-    app.dialogs.ask(FileDialog::open(), Then::BindInput(json!({"identifier": "curvature"}), GraphRef::active(&app)));
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+    let target = GraphRef::active(&app);
+    ask(&mut app, PickRequest::open("import"), Then::BindInput(json!({"identifier": "curvature"}), target));
+    answer_all(&mut app, &files, opened(&path));
     assert!(app.session.graph().unwrap().input_images.contains_key("curvature"));
     std::fs::remove_file(path).ok();
 }
 
 #[test]
 fn the_prompts_save_waits_for_its_dialog_and_then_quits() {
-    let mut app = modified_app_asking_to_quit();
-    answer_prompt_with_save(&mut app);
+    let (app, files) = modified_app_asking_to_quit();
+    let mut harness = answer_prompt_with_save(app);
+    let app = harness.state_mut();
 
     // While the dialog is up, another close asks nothing and the app is not quitting
-    assert!(!app.quit_confirmed);
-    crate::unsaved::guard(&mut app, Guarded::Quit);
-    assert_eq!(app.ui.windows.unsaved, None, "no second prompt while the Save dialog is open");
+    assert_eq!(files.open(), 1);
+    crate::unsaved::guard(app, Guarded::Quit);
+    assert_eq!(files.requests().len(), 1, "no second prompt or pick while the Save dialog is open");
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
 
     let path = temp("quit.sbs");
-    let target = path.clone();
-    answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+    answer_all(app, &files, saved(&path));
     assert!(path.exists());
     assert!(!app.session.modified);
-    assert!(app.quit_confirmed, "the held quit runs once the package is saved");
-    assert!(app.awaiting_save.is_none());
+    assert!(crate::unsaved::held(app).is_none());
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Close, "the held quit runs once the package is saved");
     std::fs::remove_file(path).ok();
 }
 
 #[test]
 fn canceling_the_prompts_save_dialog_keeps_the_app_open() {
-    let mut app = modified_app_asking_to_quit();
+    let (mut app, files) = modified_app_asking_to_quit();
     app.pending_load = Some(("waiting.sbs".into(), vec![1, 2, 3]));
-    answer_prompt_with_save(&mut app);
-    answer_all(&mut app, || Answer::Cancelled);
-    assert!(!app.quit_confirmed);
-    assert!(app.awaiting_save.is_none());
+    let mut harness = answer_prompt_with_save(app);
+    let app = harness.state_mut();
+    answer_all(app, &files, Picked::Cancelled);
     assert!(app.pending_load.is_none(), "the held load is dropped");
     assert!(app.session.modified);
+    assert_ne!(crate::unsaved::close_requested(app), CloseDecision::Close);
 }
 
 #[test]
 fn a_held_close_waits_for_the_save_dialog() {
-    let mut app = modified_app_asking_to_quit();
-    answer_prompt_with_save(&mut app);
+    let (app, files) = modified_app_asking_to_quit();
+    let mut harness = answer_prompt_with_save(app);
+    let app = harness.state_mut();
+    assert_eq!(files.open(), 1);
     app.session.modified = false;
-    let ctx = egui::Context::default();
-    crate::framework::install_headless(&ctx);
-    let mut input = egui::RawInput::default();
-    input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
-    let mut output = ctx.run_ui(input, |ui| app.close_path(ui.ctx()));
-    output.textures_delta.clear();
-    let commands = output.viewport_output.remove(&egui::ViewportId::ROOT).map(|root| root.commands).unwrap_or_default();
-    assert!(commands.contains(&egui::ViewportCommand::CancelClose));
-}
-
-/// The runtime brings a held window forward, a minimized one included, so the prompt can show.
-#[test]
-fn a_held_close_restores_a_minimized_window() {
-    let mut app = modified_app_asking_to_quit();
-    app.ui.windows.unsaved = None;
-    let ctx = egui::Context::default();
-    crate::framework::install_headless(&ctx);
-    let mut input = egui::RawInput::default();
-    let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-    root.minimized = Some(true);
-    root.events.push(egui::ViewportEvent::Close);
-    let mut output = ctx.run_ui(input, |ui| app.close_path(ui.ctx()));
-    output.textures_delta.clear();
-    let commands = output.viewport_output.remove(&egui::ViewportId::ROOT).map(|root| root.commands).unwrap_or_default();
-    assert!(commands.contains(&egui::ViewportCommand::Minimized(false)), "{commands:?}");
-    assert!(app.ui.windows.unsaved.is_some(), "the prompt asks");
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
 }
 
 #[test]
@@ -494,7 +490,7 @@ fn a_saved_package_goes_to_the_document_that_asked() {
     let saved = save_to(&mut app, first, false, &path.display().to_string());
     assert!(saved, "{}", app.toasts.last().map_or("no error toast", |toast| toast.text.as_str()));
     assert_eq!(app.session.document_id, first, "the asking package is active again");
-    assert_eq!(app.session.path.as_deref().map(std::path::PathBuf::from), std::fs::canonicalize(&path).ok());
+    assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
 }
 
 #[test]
@@ -510,11 +506,10 @@ fn saving_a_package_that_closed_meanwhile_does_not_write() {
 fn export_destination_dialogs_fill_their_tab_field() {
     use crate::export::ExportTab;
 
-    let mut app = app();
+    let (mut app, files) = scripted();
     for (tab, name) in [(ExportTab::FromGraph, "images"), (ExportTab::MaterialX, "materialx"), (ExportTab::Mcmat, "material.mcmat")] {
-        app.dialogs.ask(FileDialog::folder(), Then::ExportDestination(tab));
-        let target = std::env::temp_dir().join(name);
-        answer_all(&mut app, move || Answer::Paths(vec![target.clone()]));
+        ask(&mut app, PickRequest::folder("export"), Then::ExportDestination(tab));
+        answer_all(&mut app, &files, opened(&std::env::temp_dir().join(name)));
     }
 
     let draft = app.ui.export_draft.as_ref().unwrap();
@@ -527,22 +522,22 @@ fn export_destination_dialogs_fill_their_tab_field() {
 
 #[test]
 fn a_picked_input_image_is_not_applied_to_another_graph() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let target = GraphRef { path: "another graph".into(), ..GraphRef::active(&app) };
-    app.dialogs.ask(FileDialog::open(), Then::BindInput(json!({"identifier": "curvature"}), target));
+    ask(&mut app, PickRequest::open("import"), Then::BindInput(json!({"identifier": "curvature"}), target));
     let before = app.session.history().len();
-    answer_all(&mut app, || Answer::Paths(vec!["image.png".into()]));
+    answer_all(&mut app, &files, opened(Path::new("image.png")));
     assert_eq!(app.session.history().len(), before);
     assert!(app.toasts.iter().any(|toast| toast.error && toast.text.starts_with("Not applied")), "{}", app.toasts.len());
 }
 
 #[test]
 fn an_imported_bitmap_is_not_added_to_another_graph() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let target = GraphRef { path: "another graph".into(), ..GraphRef::active(&app) };
-    app.dialogs.ask(FileDialog::open(), Then::ImportBitmap(target));
+    ask(&mut app, PickRequest::open("import"), Then::ImportBitmap(target));
     let before = app.session.history().len();
-    answer_all(&mut app, || Answer::Paths(vec!["does-not-exist.png".into()]));
+    answer_all(&mut app, &files, opened(Path::new("does-not-exist.png")));
     assert_eq!(app.session.history().len(), before);
     assert!(app.toasts.iter().any(|toast| toast.text.starts_with("Not applied")), "{}", app.toasts.len());
 }
@@ -560,11 +555,11 @@ fn a_graph_that_took_over_the_index_is_a_different_graph() {
 
 #[test]
 fn a_pick_for_a_renamed_graph_says_the_graph_changed() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let target = GraphRef::active(&app);
     app.session.graph_mut().unwrap().name = "renamed".into();
-    app.dialogs.ask(FileDialog::open(), Then::ImportBitmap(target));
-    answer_all(&mut app, || Answer::Paths(vec!["does-not-exist.png".into()]));
+    ask(&mut app, PickRequest::open("import"), Then::ImportBitmap(target));
+    answer_all(&mut app, &files, opened(Path::new("does-not-exist.png")));
     assert!(app.toasts.iter().any(|toast| toast.text.contains("graph or package changed")), "{}", app.toasts.len());
 }
 
@@ -579,9 +574,44 @@ fn a_graph_of_the_same_name_in_another_folder_is_a_different_graph() {
 
 #[test]
 fn a_mesh_picked_for_another_package_is_not_loaded() {
-    let mut app = app();
+    let (mut app, files) = scripted();
     let document = app.session.document_id + 1;
-    app.dialogs.ask(FileDialog::open(), Then::LoadMesh { document });
-    answer_all(&mut app, || Answer::Paths(vec!["does-not-exist.obj".into()]));
+    ask(&mut app, PickRequest::open("import"), Then::LoadMesh { document });
+    answer_all(&mut app, &files, opened(Path::new("does-not-exist.obj")));
     assert!(app.toasts.iter().any(|toast| toast.text.starts_with("Not applied")), "{}", app.toasts.len());
+}
+
+/// A batch export hands over several downloads in one pass: each is asked after the one before it was answered, so none
+/// is dropped (review on #347).
+#[test]
+fn a_batch_of_downloads_is_asked_one_after_another() {
+    let (mut app, files) = scripted();
+    for name in ["a.png", "b.png", "c.png"] {
+        save(&mut app, PickRequest::save("export").file_name(name), vec![1], Then::Download);
+    }
+    assert_eq!(files.requests().len(), 1, "one download is open at a time");
+
+    for asked in 2..=3 {
+        assert!(files.answer(Picked::Downloaded("done".into())).is_some());
+        poll(&mut app);
+        assert_eq!(files.requests().len(), asked, "the next download is asked once the open one is answered");
+    }
+    let names: Vec<_> = files.requests().into_iter().filter_map(|request| request.file_name).collect();
+    assert_eq!(names, ["a.png", "b.png", "c.png"]);
+}
+
+#[test]
+fn saving_a_bundled_package_asks_for_a_destination_and_cancel_keeps_edits() {
+    let (mut app, files) = scripted();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sbs/missing/source.sbs");
+    app.session.path = Some(path.display().to_string());
+    app.session.modified = true;
+
+    crate::windows::file_action(&mut app, "file.save");
+    let asked = answer_all(&mut app, &files, Picked::Cancelled);
+
+    let [request] = asked.as_slice() else { panic!("{asked:?}") };
+    assert_eq!(request.kind, PickKind::Save);
+    assert_eq!(app.session.path.as_deref(), path.to_str());
+    assert!(app.session.modified);
 }

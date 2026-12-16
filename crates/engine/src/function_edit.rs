@@ -32,13 +32,9 @@ pub enum FunctionEdit {
 }
 
 impl FunctionEdit {
-    pub(crate) fn apply(&self, graph: &mut FunctionGraph) -> Result<Json, String> {
+    pub(crate) fn apply(&self, graph: &mut FunctionGraph, grid: u32) -> Result<Json, String> {
         match self {
             Self::Add { operation, at, snap } => {
-                if graph.nodes.len() >= 4096 {
-                    return Err("the function exceeds the 4096-node limit".into());
-                }
-
                 let definition = materialcraft_nodes::function::definition(operation).ok_or("unknown function operation")?;
                 let id = graph.next_id();
                 graph.nodes.push(FunctionNode {
@@ -51,7 +47,7 @@ impl FunctionEdit {
                     op: operation.clone(),
                     inputs: vec![None; definition.inputs.len()],
                     value: materialcraft_nodes::function::default_value(operation),
-                    pos: crate::graph_grid::snap_position(*at, *snap),
+                    pos: crate::graph_grid::snap_position(*at, snap.then_some(grid)),
                 });
                 return Ok(json!({"id": id}));
             }
@@ -64,7 +60,7 @@ impl FunctionEdit {
 
                 for node in &mut graph.nodes {
                     if ids.contains(&node.id) {
-                        node.pos = crate::graph_grid::translate(node.pos, *by, *snap);
+                        node.pos = crate::graph_grid::translate(node.pos, *by, snap.then_some(grid));
                     }
                 }
             }

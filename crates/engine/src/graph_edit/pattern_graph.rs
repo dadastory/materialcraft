@@ -29,19 +29,13 @@ impl EditableGraph for PatternGraph {
         &mut self.root
     }
 
-    fn check_capacity(&self, additional: usize) -> Result<(), String> {
-        if self.nodes.len().saturating_add(additional) > 4096 {
-            return Err("pattern graph exceeds the 4096-node limit".into());
-        }
-        Ok(())
+    fn first_insert_id(&self) -> u32 {
+        1
     }
 
-    fn insert(&mut self, mut node: PatternNode) -> Result<u32, String> {
-        let id = self.add(node.kind)?;
+    fn insert_with_id(&mut self, mut node: PatternNode, id: u32) {
         node.id = id;
-        if let Some(destination) = self.nodes.last_mut() {
-            *destination = node;
-        }
-        Ok(id)
+        self.nodes.push(node);
+        self.root.get_or_insert(id);
     }
 }

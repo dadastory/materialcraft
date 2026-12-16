@@ -60,9 +60,7 @@ impl ParameterTarget {
         let node = graph.node(self.node())?;
         if self.function(graph).is_some() {
             let decoder = session.resource_decoder();
-            let mut options = materialcraft_eval::Options::new(&decoder);
-            options.environment = session.environment;
-            options.max_size = session.preview_size;
+            let mut options = session.evaluation_options(&decoder);
             options.only = Some(vec![self.node()]);
             let cooked = materialcraft_eval::cook(&session.pkg, session.graph, &options, &session.cache);
             let result = cooked.nodes.get(&self.node()).ok_or_else(|| bad("graph.node.function", "parameter owner was not evaluated"))?;

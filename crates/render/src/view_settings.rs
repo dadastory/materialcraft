@@ -57,11 +57,12 @@ pub fn uv_repeats(view: &View3d) -> [f32; 2] {
 /// `scene` raised by the view's height output and subdivided to at most `triangles`, or `None`
 /// while nothing moves
 pub fn raised(scene: &Scene, maps: &Maps, view: &View3d, triangles: usize) -> Option<Scene> {
-    let relief = relief_of(view)?;
+    raised_height(scene, maps.height.as_ref()?, maps.normal.is_some(), view, triangles)
+}
 
-    // A normal map that is switched off leaves the relief to shade itself
-    let shading = Maps { normal: maps.normal.clone().filter(|_| view.uses("geometryNormal")), ..maps.clone() };
-    scene.with_relief(&shading, relief, uv_repeats(view), triangles)
+/// The height plane is the only texture the host geometry builder needs.
+pub fn raised_height(scene: &Scene, height: &craft_texture::Image, has_normal: bool, view: &View3d, triangles: usize) -> Option<Scene> {
+    scene.with_height(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
 }
 
 /// The triangle budget of the view's displaced mesh

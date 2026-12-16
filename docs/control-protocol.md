@@ -1,31 +1,88 @@
 # Control protocol and MCP
 
-> **Last reviewed:** 2026-11-02 · **Last updated:** 2026-11-03 · **Change:** minor (`material_export` MCP tool) · **Target:** the professional node-based material workflow
+> **Last reviewed:** 2026-11-02 · **Last updated:** 2026-12-06 · **Change:** minor (set up MCP with `materialcraft-cli` alone, for the open window or without one) · **Target:** the professional node-based material workflow
 
 Agents drive MaterialCraft three ways, all dispatching the same engine commands:
 
-1. **MCP** (`materialcraft-cli mcp`): headless (an in-process session, files only below
-   `--read-root` / `--write-root`, also spelled `--automation-read-root` /
-   `--automation-write-root` as in the other crafting apps; `serve` takes them too) or bridged to the running app (`--bridge <port>`).
+1. **MCP** ([Setting up an MCP client](#setting-up-an-mcp-client)): plain `materialcraft-cli mcp` drives the open window
+   while Edit › Preferences › AI Agents › Let AI agents use this window is on; `mcp --headless` is an
+   in-process session, files only below `--automation-read-root` / `--automation-write-root` (also
+   spelled `--read-root` / `--write-root`; `serve` takes them too). Bridging to an app started with
+   `--control` (`--bridge <port>`) is deprecated.
 2. **JSON lines** (`materialcraft-cli serve`): the same methods on stdio, or on `127.0.0.1:<port>`
    behind a token.
 3. **The app's control channel** (`materialcraft --control <port>`): one JSON request per line,
    `{"id", "method", "params"}` → `{"id", "ok": true, "result"}` or `{"id", "ok": false, "error"}`.
-   The first request must be `{"method":"auth","params":{"token":"…"}}` with the token from
-   `MATERIALCRAFT_CONTROL_TOKEN` (16 to 1024 printable ASCII characters) or the file
-   `<temp>/materialcraft-control-<port>.token`, a fresh random 256-bit token written after the port
-   is bound. On Unix the file is created new with mode 0600 (owner only); if an existing file there
-   cannot be replaced, the control server stays off and `MATERIALCRAFT_CONTROL_TOKEN` is the
-   alternative. Clients (`materialcraft-cli mcp --bridge`) refuse a token file that is a symlink,
-   not a regular file, not owned by them, or accessible to group or others. A connection gets one
-   authentication attempt, within 10 s; a wrong token, any other first request or malformed JSON
-   closes it. At most 16 connections are served at once. Whoever holds the token has full
-   engine-command authority, including host file access.
+   The transport and its authentication are the Craft framework's. A connection authenticates
+   first, within 10 s: with `{"method":"auth","params":{"token":"…"}}`, or with the challenge
+   handshake (`auth.challenge`, then `auth` with the proof), which never sends the token. Until then
+   nothing else is answered. The token is 64 hexadecimal characters: `MATERIALCRAFT_CONTROL_TOKEN`
+   (the desktop app refuses any other form and starts no server; the headless `serve --port`
+   still takes 16 to 1024 printable ASCII characters; versions before the Craft framework took those in
+   the desktop app too, so a script that sets a shorter token must now set 64 hexadecimal characters,
+   for example from `openssl rand -hex 32`, or leave the variable unset), or else the token in
+   `<temp>/materialcraft-control-<bound port>.token`. That file is read when it exists (it must be
+   a regular file the owner alone can read) and otherwise created with a fresh random 256-bit
+   token (mode 0600 on Unix); a file that cannot be trusted keeps the control server off, with
+   `MATERIALCRAFT_CONTROL_TOKEN` as the alternative. Clients (`materialcraft-cli mcp --bridge`)
+   refuse a token file that is a symlink, not a regular file, not owned by them, or accessible to
+   group or others. A request line is at most 1 MiB, at most 16 connections are served at once,
+   and a connection idle for 30 s is closed. A request the app has not answered within 60 s
+   gets a `timeout` error. Whoever holds the token has full engine-command authority, including
+   host file access.
    Set `MATERIALCRAFT_NO_PREFS=1` for scripted runs so the user's layout is left alone.
 
-The first SBS save sets `formatVersion` and `updaterVersion` to MaterialCraft's workspace release
-version. Later saves preserve the document's original `formatVersion` and refresh `updaterVersion`
-to the saving application's release version. Save As and archive packaging retain that baseline too.
+SBS saves, Save As and archive packaging use `formatVersion` to declare the file schema and
+`updaterVersion` to record MaterialCraft's workspace release. New files and earlier files with
+a three-part numeric release header use schema `1.1.0.202401`. Other imported format revisions
+carry through subsequent saves.
+
+## Setting up an MCP client
+
+Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (into
+`~/.cargo/bin`; `which materialcraft-cli`, or `where.exe` on Windows, shows the path), or build it with
+`cargo build --release -p materialcraft-cli` (`target/release/materialcraft-cli`). Then register
+it in your agent tool's MCP configuration as a stdio server the tool starts itself, with the
+absolute path of the binary as the command. Two setups:
+
+**The open window.** In MaterialCraft turn on Edit › Preferences › AI Agents › Let AI agents use this window
+(off by default; Allow Agent Control below it must stay on, as it is by default; with the suite's
+`AI-MCP` flag, ArtCraft Launcher › Settings › AI agents instead), and register plain `mcp` (no arguments besides it):
+
+```json
+{ "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
+```
+
+While it is on, the window serves agents on a loopback port with a token only
+your user can read, and publishes where in `agent-connection.json` in its settings folder; the CLI
+reads that file on every tool call, so the configuration holds no port and no token, and the app
+may start, quit or restart while the client stays connected. Files are opened and saved only in
+the agent folders ([Open-window sessions](#open-window-sessions)). Turning it off stops the server
+at once; the same entry then works without a window, with no file access (or the roots, when
+given). A session that started without a window (the setting off at its first tool call) stays
+without one until the MCP client restarts the server, also after the setting is turned on.
+
+**Without a window.** The arguments are
+`mcp --headless --automation-read-root <dir> --automation-write-root <dir>`, and both folders must
+already exist (the server stops at start otherwise). For a client that reads a JSON configuration:
+
+```json
+{
+  "mcpServers": {
+    "materialcraft": {
+      "command": "/path/to/materialcraft-cli",
+      "args": ["mcp", "--headless",
+               "--automation-read-root", "/work/materials",
+               "--automation-write-root", "/work/materials"]
+    }
+  }
+}
+```
+
+The roots confine the agent: path tools take forward-slash paths relative to them, files are read
+only below the read root and written only below the write root, and without roots there is no file
+access. `--headless` keeps the session without a window, an in-process session on the atomic
+sample. The tools are listed in [MCP tools](#mcp-tools).
 
 ## Methods
 
@@ -40,13 +97,15 @@ to the saving application's release version. Save As and archive packaging retai
 | `bitmap.import {path, name?}` | headless | embed an image as a resource |
 | `outputs.export {dir, format?, pattern?, depth?, size?, graph?, outputs?, colorSpaces?, profile?, preset?, values?, inputs?, normalFormat?, displacementScale?}` | headless | cook at full size and write the outputs: `size` is the larger side or `[width, height]`, `outputs` lists identifiers (default all), `colorSpaces` maps identifiers to `srgb`, `linear` or `raw` (default by usage) |
 | `material.export {path, graph?}` | headless | write a portable `.mcmat` below the write root |
-| `render {view?, width?, height?, yaw?, pitch?, scene?, node?, port?, full?, tiling?, hq?, displacement?}` | headless | PNG (base64) of the 3D view or of one node; `hq` is the beauty render (displaced mesh, ray-traced AO, shadowed key light, 3×3 supersampling), `displacement` its depth in scene radii |
-| `ui.inspect` | app | UI state, the graph view rectangle, every node's screen rectangle, every port's identifier, display label and screen position, fps, toasts |
-| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog; behave like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error. When a file dialog is the only one open, the items that show a file dialog stay enabled and bring it forward |
-| `ui.set {...}` | app | recursively merge fields into the UI state |
-| `ui.input {events}` | app | synthetic input, below |
-| `view.screenshot {view?: "3d"\|"2d"}` | app | PNG of the 3D or 2D view |
-| `ui.screenshot` | app | PNG of the whole window |
+| `render {view?, width?, height?, yaw?, pitch?, scene?, node?, port?, full?, tiling?, hq?, displacement?}` | headless | `{width, height, base64, png, mime: "image/png"}`: a PNG of the 3D view or of one node (`png`, the original key, carries the same base64 as `base64`); `hq` is the beauty render (displaced mesh, ray-traced AO, shadowed key light, 3×3 supersampling), `displacement` its depth in scene radii |
+| `ui.inspect {query?, role?, focused?, limit?}` | app | the on-screen widgets (`widgets`, `count`, `truncated`: the window's accessibility tree, filtered by the four keys; absent before the window drew a frame), the UI state (`state`), the held unsaved-changes prompt (`unsaved`: the action it holds, or null), the graph view rectangle, every node's screen rectangle, every port's identifier, display label and screen position, the open subgraph editor with its selected nodes and wires, fps, the toasts on screen (`toasts`: `{text, error}`), the open framework dialogs (`dialogs`: `{id, parent, key, fields}`), and the [capture hooks](#capture-hooks)' fields |
+| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog with each item’s current primary shortcut (null when unbound). Invoke behaves like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
+| `ui.set {...}` | app | recursively merge fields into the UI state; the [capture hooks](#capture-hooks)' keys are applied after the merge |
+| `ui.input {events}` | app | event descriptions run as the framework's input methods, below; replies `null` once the input is processed |
+| `ui.click`, `ui.focus`, `ui.move`, `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop` | app | the framework's synthetic input, below |
+| `ui.dialog.set {dialog, field, value}` or `{dialog, fields: [{field, value}]}`, `ui.dialog.confirm {dialog, choice?}`, `ui.dialog.cancel {dialog}` | app | answer a framework dialog as its controls would; `dialog` is an id from `ui.inspect`'s `dialogs` or `"top"` |
+| `view.screenshot {view?: "3d"\|"2d"}` | app | the 3D or 2D view's shown image: `{base64, png, mime: "image/png", width, height}` in image pixels (`png`, the original key, carries the same base64 as `base64`) |
+| `ui.screenshot {region?}` | app | the whole window, or `region` `[x0, y0, x1, y1]` of it in points, once it has settled: `{base64, mime: "image/png", width, height, pixels_per_point}`. The app has no automation write root, so a `path` is refused |
 | `ui.resize {width, height}` | app | window size in points |
 
 ### Undo preferences and document history
@@ -62,10 +121,52 @@ document id operates on that package without switching the canvas. UI Undo/Redo 
 package whose graph is being inspected in Explorer, or the canvas package when no graph is
 being inspected.
 
-### Synthetic input (`ui.input`)
+### Cook resources
 
-Events are applied one frame at a time, so egui sees real presses, drags and releases. Positions are
-window points (take them from `ui.inspect`'s `nodes` and `ports`).
+`session.resources {}` reports the cook-history limit in `cacheMib`, whether filters may use the
+GPU in `gpuFilters`, and the current history size in `retainedBytes` and `entries`. Provide either
+setting to update it. For example, `{"cacheMib":512,"gpuFilters":false}` gives CPU cooks a
+512 MiB history. The accepted range is 0–2048 MiB and the default is 256 MiB. Lowering the cap
+evicts the least recently used entries immediately. Zero disables reuse and clears history. The
+active preview still owns its displayed pixels. The cap applies to history separately from undo,
+codecs and driver allocations. Closing the last package releases cook history. The next package
+starts with the session's configured limit and GPU preference.
+
+The editor saves these controls under **Edit → Preferences → General → Cooker**. In the CLI and
+confined MCP server the command sets the current session. Single CLI commands cook on the CPU by
+default. CLI batches, the editor and native servers automatically select eligible GPU filters and
+can reuse the device across cooks. Set `MATERIALCRAFT_COMPUTE=auto` to enable that selection for
+one command. A native editor sharing its presentation queue also admits small producers in
+automatic mode. Standalone automatic jobs without resident inputs use size thresholds.
+Set `gpu` to prefer eligible jobs regardless of size, or `cpu` to force CPU cooking.
+An unavailable device falls back to the CPU. Disabling GPU filters releases the session's device when outstanding
+work finishes. Already computed, compatible outputs stay reusable. The browser uses CPU filters.
+
+### Synthetic input
+
+The framework's input methods queue input for the window and reply `null` once the app has
+processed all of it (or `input cancelled: …` when the window dropped it), so a following
+`ui.inspect` sees the effect. Points are window points (take them from `ui.inspect`'s `widgets`,
+`nodes` and `ports`). Modifiers are `shift`, `alt`, `command` and `ctrl` flags, top-level or under
+`modifiers` (`command` is Command on macOS and Ctrl elsewhere; elsewhere `ctrl` counts as it).
+
+| Method | Params |
+|---|---|
+| `ui.click` | `{x?, y?, button?, count?, hold?, modifiers…}` at a point, or `{id \| label, button?}` on a widget of `ui.inspect`'s `widgets` (its own click, or its context menu for `right`); `button` is `left`, `right` or `middle`; `count: 2` is a double click; `hold` keeps the last press down until `ui.release` |
+| `ui.focus` | `{id \| label}`: move the keyboard focus to that widget |
+
+`ui.click` and `ui.focus` also take the earlier app's target forms: the fields wrapped in `target`, and `index` with a `label`. A label that names several widgets, none that takes the action, or only a description names the `index`th (default the first) in reading order, as the earlier app picked it; a click then presses the pointer at that widget's centre.
+| `ui.move` | `{x, y, rest?, modifiers…}`; `rest` seconds the pointer stays (at most 10) |
+| `ui.wheel` | `{x?, y?, dx?, dy?, unit?, modifiers…}`; `unit` is `points` (the default) or `lines` |
+| `ui.key` | `{key, hold?, modifiers…}` with key names `A`, `Enter`, `Space`, `Delete`, `F5`, … |
+| `ui.type` | `{text}` |
+| `ui.release` | `{button? \| key?, x?, y?}`: what a `hold` kept down; with neither, everything held |
+| `ui.drop` | `{paths, hover_only?, x?, y?}`: hover files over the point and drop them |
+
+### Event lists (`ui.input`)
+
+`ui.input` takes a list of event descriptions and runs each as the input methods above, checked
+as a whole before any of it is queued (at most 10,000 calls). Positions are window points.
 
 ```json
 {"method": "ui.input", "params": {"events": [
@@ -79,8 +180,36 @@ window points (take them from `ui.inspect`'s `nodes` and `ports`).
 ]}}
 ```
 
-Types: `move`, `down`, `up`, `click`, `doubleClick`, `drag`, `scroll`, `key` (egui key names:
-`A`, `Enter`, `Space`, `Delete`, `F5`, …), `text`. Buttons: `left`, `right`, `middle`.
+Types: `move` (`ui.move`), `down` (a held `ui.click`), `up` (`ui.release`), `click` (`ui.click`),
+`doubleClick` (two), `drag` (a held press at `from`, `steps` moves, default 8, and a release at
+`to`), `scroll` (`ui.wheel`, `delta` `[dx, dy]` in points, default `[0, -120]`), `key`
+(`ui.key`), `text` (`ui.type`). Buttons: `left`, `right`, `middle`. `modifiers` is a list of
+`ctrl`, `shift`, `alt` and `cmd`; `ctrl` and `cmd` are the shortcut modifier, Command on macOS.
+
+### Capture hooks
+
+Methods that drive the app into a state a capture shows, or report what is on screen. A target is
+`{id | label, index?}` or `{target: {id | label, index?}}`, an `id` from `ui.inspect`'s `widgets`.
+
+| Method | What |
+|---|---|
+| `ui.toast {text, error?}` | post a toast as the app does |
+| `ui.update.status {status, version?, message?}` | show an updater outcome without the network: `idle`, `checking`, `upToDate`, `available`, `failed` (desktop only) |
+| `ui.explorer.select {target}` | select an Explorer row as a click does |
+| `ui.explorer.menu {target, open?, pick?}` | open the row's context menu, then hover the submenu labelled `open`, or run the menu command `pick`. Save and imports are refused for bundled packages. `ui.explorer.exportMaterialX` requires a material graph row. |
+| `ui.explorer.rename {target, name?}` | open the rename field with `name` typed in; replies once the input is processed, so read the text with a following `ui.inspect` |
+| `ui.properties.parameterMenu {id, param, base?, menu?}` | open a parameter's actions menu, or with `menu: "inheritance"` a base parameter's inheritance menu |
+| `ui.properties.expose {id, param, identifier?, label?, group?, description?, open?}` | open the Expose Parameter dialog with fields filled; `open: "group"` opens its group list |
+| `ui.library.select {entry, menu?}` | select a library entry, and open its context menu |
+| `ui.library.filter {open}` | open or close the Library filter popup |
+| `ui.graph.openFunction {node, parameter, base?}` | open a parameter's function editor; with the FX-Map editor open, `node` is the pattern node |
+| `ui.drag.hold {graph, document?, pos}` / `ui.drag.release {drop?}` | hold a graph drag payload with the pointer at `pos`; release it there (`drop`, default true) or cancel it |
+
+`ui.set` keys: `preferencesPage`, `cookHold` (holds cooking and thumbnails), `view3d
+{sceneBrowser, tool, displayToolsHidden, selected, inspected}`. `ui.inspect` adds `wires`,
+`nodeSearch`, `view3d`, `view2dImage`, `view3dPicture`, `cookProgress` (parent dimensions, completed and total nodes during a native editor cook), `preferencesPage`, `cookHold`,
+`librarySelected`, `explorerRows`, `drag` and `hookErrors` (requests no panel served, drained by
+the read).
 
 ## Key commands
 
@@ -89,7 +218,7 @@ Types: `move`, `down`, `up`, `click`, `doubleClick`, `drag`, `scroll`, `key` (eg
 | `graph.function.variables` | `{id, target?: FunctionGraphTarget}` returns ordered suggestions matching a Get node's type and caller scope; typed custom names remain supported |
 | `session.environment` | `{timeSeconds?, uvTile?: [int, int], normalFormat?: int}` updates host evaluation values without modifying the package; `{}` reads them; defaults are zero and the normal-format code is passed through |
 | `graph.context` | `{physicalSize?: [x, y, z], pixelRatio?: 0\|1, tiling?: [horizontal, vertical]}` edits material-graph metadata with undo; `{}` reads it; reusable functions receive their caller's context |
-| `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. Use `graph.templates` for the supported material templates. `size` is the width in pixels and `height` defaults to it (powers of two, 16 to 8192). `document` selects an open package. `newPackage: true` creates a new untitled package and cannot be combined with `document` or a nonempty `folder` |
+| `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. Use `graph.templates` for the supported material templates. `size` is the width in pixels and `height` defaults to it (powers of two, 1 to 8192). `document` selects an open package. `newPackage: true` creates a new untitled package and cannot be combined with `document` or a nonempty `folder` |
 | `graph.node.edit` | `{}` resolves the selected FX-Map, processor or graph instance to `{kind, node, parameter?, graph?, document?, path?}`; use `ui.menu.invoke` to open its reference in the graph panel |
 | `graph.node.info` | `{id}` returns `{text}` describing a main-graph node without changing the document or node clipboard |
 | `graph.instance.add` | `{document, graph, function?: FunctionGraphTarget, at?, snapToGrid?}` adds a linked graph instance from an open package; requires a source output and rejects dependency cycles |
@@ -116,7 +245,7 @@ Types: `move`, `down`, `up`, `click`, `doubleClick`, `drag`, `scroll`, `key` (eg
 | `graph.node.reset` | `{id?, param?, base?}` removes the driver and restores defaults; omit `param` to reset the selected parameter section |
 | `graph.preset.save` / `.apply` / `.delete` | `{name}`: store, restore or remove the current input values |
 | `graph.createFromSelection` | `{name?, ids?}`: move nodes into a sub-graph and replace them with an instance |
-| `view.2d` | `{node?, port?}` picks what the 2D view shows. Display: `channel` (`rgba`\|`r`\|`g`\|`b`\|`a`), `tiled` (repeat the image across the view), `checkerboard` (behind transparent pixels, else black), `premultiplied` (colors already multiplied by alpha), `srgb` (values are sRGB encoded, the default; false shows them as linear light), `physicalSize` (proportions of the graph's physical size), `maintainZoom` (keep the zoom when the image size changes, the default; false keeps the image's size on screen), `uv` (overlay the UV layout of the 3D view's mesh), `background` (an image file drawn behind transparent pixels, or null). Information panel: `information`, `sampler` (`[x, y]` in 0..1 from the top-left corner, or null). Histogram panel: `histogram`, `histogramChannel` (`luminance`\|`red`\|`green`\|`blue`\|`rgb`\|`alpha`), `histogramBits` (8\|16\|32; 0 follows the image), `histogramSqrt`, `histogramSelection` (`[low, high]` in 0..1, or null). A rejected parameter changes nothing; the result and `session.inspect` (`view2d`) hold every setting. Pan and zoom are UI state: `ui.set {imageCamera: {zoom, offset, fit}}` |
+| `view.2d` | `{node?, port?}` picks what the 2D view shows. Display: `channel` (`rgba`\|`r`\|`g`\|`b`\|`a`), `tiled` (repeat the image across the view), `checkerboard` (behind transparent pixels, else black), `premultiplied` (colors already multiplied by alpha), `srgb` (values are sRGB encoded, the default; false shows them as linear light), `physicalSize` (proportions of the graph's physical size), `maintainZoom` (keep the zoom when the image size changes, the default; false keeps the image's size on screen), `uv` (overlay the UV layout of the 3D view's mesh), `background` (an image file drawn behind transparent pixels, or null). Information panel: `information`, `sampler` (`[x, y]` in 0..1 from the top-left corner, or null). Histogram panel: `histogram`, `histogramChannel` (`luminance`\|`red`\|`green`\|`blue`\|`rgb`\|`alpha`), `histogramBits` (8\|16\|32; 0 follows the image), `histogramSqrt`, `histogramSelection` (`[low, high]` in 0..1, or null). A rejected parameter changes nothing; the result and `session.inspect` (`view2d`) hold every setting. Pan and zoom are UI state: `ui.set {imageCamera: {zoom, center, fit}}` (`zoom` in points per image pixel, `center` the image point at the middle of the view); a field left out keeps its value. `offset` is a legacy field: a state that sets it is read with the default centre and refits once, and it is no longer written |
 | `view.3d` | Every setting of the 3D view, each optional; the reply is the whole view. See [3D view settings](#3d-view-settings) |
 | `view.3d.viewpoint` | `{name}`: `default`, `front`, `right`, `back`, `left`, `top` or `bottom` turns the camera to look from there, at the same distance |
 | `view.3d.frame` | `{}` centers the mesh and moves the camera to where all of it is in view |
@@ -128,16 +257,109 @@ Types: `move`, `down`, `up`, `click`, `doubleClick`, `drag`, `scroll`, `key` (eg
 | `view.3d.reset` | `{}` back to the saved default view, or the built-in one |
 | `view.3d.loadMesh` | `{path}` shows an OBJ, glTF or GLB mesh (scene `custom`) |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
-| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
+| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. The category "FxMap nodes" is now "FX-Map nodes"; the old spelling is still accepted. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
 | `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |
 | `library.reload` | `{}`: read the SBS library folder again |
-| `graph.cook` | `{full?, graph?: index}`: cook now and return per-node timings and errors; another material graph of the package cooks at full size into the cache |
+| `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
+
+`session.inspect.previewWork` reports the last instrumented cook of the active graph, including
+nested instances. `gpuOperations` counts submitted operations by definition. `hostImageOperations`
+counts fresh host image results where the node had no GPU execution, including host bridges.
+Cache hits, disabled nodes, instance wrappers and device aliases add no host operation. The
+counters can be empty when instrumentation is inactive. The completed snapshot of `dispatches`,
+`inputUploadBytes` and `readbackBytes` stays unchanged when display or inspection later reads
+a result. For a resident Value Processor result, the first cook consumer that collects its
+readback flag accounts for the transfer once. This can include a display read from an earlier
+cook when the editor reuses the result.
+
+`session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
+editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count
+once. This includes compact GPU thumbnails and excludes temporary buffers, viewport textures,
+allocator overhead and other processes.
+
+For the active native editor graph, `cachePlanes` and `cacheBytes` describe the optional
+full-resolution subset. `cacheBudgetBytes` is its retention limit. `cacheAdmissionBytes`
+limits new optional storage. `cacheMissingSamples` counts retirement decisions without
+a current VRAM reading during this cook. Previously charged, unchanged planes can
+survive missing readings even when admission is zero. Required material
+outputs and selected images can remain resident at zero allowance. These counters
+exclude separate renderer upload and scratch reuse. To constrain the graph cache,
+set `MATERIALCRAFT_GPU_CACHE_MIB` to a non-negative integer before launching the
+native GPU editor in either automatic or forced mode. Zero disables optional full-image retention. The setting can only
+lower the dynamic allowance. See [GPU cache policy](optimization/gpu-preview-history.md).
+
+In the native GPU editor, `node.cooked.thumbnailOnly` indicates that the first output keeps a
+small image for the node card. Its `size` and `kind` still describe the full output. Selecting
+the node for display recovers the full image on the cook worker. Inspection can take extra time
+because `mean` is calculated from full pixels, which can require recomputing discarded intermediates.
+A `cache` result can mean that an unchanged card was reused without needing its full image.
+
+`graph.cook` reports each node’s `backend` directly. In `session.inspect`, read `node.cooked.backend` when `cooked` is present. It can be null for an inactive or unevaluated graph. The reported routes are `cpu`, `gpu` and `cache`.
+The editor status bar shows that route for the selected node. While an updated result is pending,
+the selection reads “Awaiting result”. The graph progress shows completed GPU operations,
+including work in nested graphs. The last compute readout shows the graph total after completion.
+Pure scalar Pixel Processor programs that generate normalized grayscale images without input
+image sampling can use native GPU compute. The shared WGSL compiler binds the already resolved
+position-independent values as parameters. Unsupported programs continue through the CPU evaluator.
+Eligible FX-Maps rasterize grayscale and color procedural or image stamps on the native GPU,
+including additive and alpha blending, nearest/bilinear/automatic image filtering and normalized
+or floating point outputs. Connected same-device backgrounds and image stamps stay resident;
+input resizing and mip levels are computed on the device. Large ordered stamp streams retain
+their full precision accumulator between device batches and apply output precision only at the end.
+GPU traversal handles deep quadrant trees, switches, repetitions, scoped assignments, nested
+function calls and loops. Parameters can sample resident images. The traversal stack and local
+values persist across dispatches. The host uses compact visit records to preserve compositing
+order and build tile lists. A single constant stamp needs only rasterization.
+With GPU filters enabled and `MATERIALCRAFT_COMPUTE=gpu`, the native evaluator reports an FX-Map
+error if the program cannot compile, exceeds the work budget or cannot execute on the device.
+In this mode, resident images release their CPU retry closures so a final output cannot keep
+all upstream GPU buffers alive. A failed download returns no image. A local readback deadline
+leaves the shared device available for subsequent cooks unless the driver reports a fault.
+Automatic mode retains a deferred CPU recovery path for unavailable devices and unsupported
+jobs. The recovery path shares lazy host results and uses weak references to upstream device
+planes so the last GPU reader can release them. Explicit CPU mode remains available for
+reference comparisons.
+The `gpuOperations` object in `graph.cook` counts completed GPU evaluations by node definition
+across the entire traversal, including nested graph instances. An unchanged cook can return an empty object.
+The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.
+The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes`, `deviceCopyBytes` and `readbackBytes`
+for those evaluations. A shared input already on the device counts once per operation that consumes it.
+`deviceCopyBytes` counts copies between device buffers. Blur reads its input and its first axis in place
+and reports zero, except on an adapter with fewer than five storage buffers per shader stage.
+Native normalized filters can share device images between nodes and across graph instances.
+For power-of-two grids, Blend can resize color, grayscale and mask inputs. Warp and Directional
+Warp sample source and displacement grids independently. A larger displacement grid keeps
+its own texel spacing. Levels can use a resized input. Tiled nearest and bilinear transforms
+can sample diagonal or axis-swapping matrices. Grayscale Blur also handles positive subpixel
+radii. Emboss can combine same-size grayscale height with a grayscale or color image.
+The graph input cache checks the upstream key and image properties before requesting pixels.
+Supported Uniform nodes can create a device image directly. The shader stores the
+node's integer output precision before the next stage samples it. A CPU consumer requests a full
+readback. Native node thumbnails use a separate small device readback. A device operation with a
+deferred result records its dispatch and uploads immediately. The cook counts the readback when the
+evaluator first requests the host image.
+`outputs_export` reports `gpuOperations` and `gpuDispatches` for the full-resolution cook that supplied its written maps.
+A completed device filter includes a `gpu` object with its adapter, dispatch count, input upload
+and readback bytes, and the number of sampling-window uploads. `setupMs` counts synchronous device
+setup for that node. In automatic mode the first eligible warp uses the CPU. A subsequent eligible cook opens the device on its cook worker. `encodeMs` runs through host preparation, and `submitToHostMs`
+ends when the stored pixels are available on the host. Set `MATERIALCRAFT_COMPUTE_TIMESTAMPS=1`
+before launch to collect `devicePassMs` on adapters supporting timestamp queries. Other routes
+return `gpu: null`. A graph instance reports its own host orchestration. Cook its source graph
+to inspect the child nodes individually. A node's existing `error` field reports evaluation failures.
+
+In the desktop window, `ui.inspect` reports the displayed 3D frame's `render3dBackend`
+(`gpu`, `cpu`, or `none`), its render time in `render3dMs`, `render3dFrames`,
+`render3dGpuFrames` and whether a frame or relief mesh is still in flight (`render3dBusy`).
+These fields describe the live view without downloading its pixels.
 
 ## Node library
 
-Every `.sbs` file in the library folder (`assets/sbs`, or `MATERIALCRAFT_SBS_DIR`; installed and
-browser builds embed all library packages and shared resources) loads once per process, and its graphs join every
-session's dependencies. Function graphs are listed under Functions using recognized Tags, then
+The library loads once per process from `assets/sbs`, `MATERIALCRAFT_SBS_DIR` or the embedded
+packages. Every session uses the same library graphs. Keep the `.sbs` extension in `sbs://` links.
+For example, `sbs://clouds_3.sbs` resolves to `assets/sbs/clouds_3.mcraft` first, then to the
+loose SBS file if the archive is absent. Nested links preserve the complete relative path.
+
+Function graphs are listed under Functions using recognized Tags, then
 Category or package-path fallbacks (`Functions/colorValues` → Color, `Functions/easings` → Easings).
 Other graphs use the category in their attributes. A package whose graphs group nodes in titled frames lays the library
 out instead: a frame titled `Top - Sub` (or `Top`) is a Library category, and every node inside it
@@ -148,6 +370,10 @@ sub-category. The older category name "SDF functions" reads as MCF functions.
 
 Opening an SBS file or creating a package retains the other open packages. `session.inspect`
 includes `documents` with each package's document id, path, active state, modified state and graphs.
+Package writes (`file.save`, `file.saveAs`, `file.saveCopyAs` and `package.save`) refuse library
+aliases and destinations inside MaterialCraft's own `assets/` directories. Save edits to a path
+outside those folders. `file.saveAll` lists modified bundled packages in `withoutFile`.
+
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
@@ -178,8 +404,8 @@ retain separate variable scopes and share the evaluator's execution budget.
 `graph.instance.reference {id, function?: FunctionGraphTarget}` resolves the source document, path
 and graph index without changing the package. The UI's Open reference action uses this command
 and retains the parent Function/processor canvas for return navigation. Double-clicking an instance
-has no additional action, and Ctrl+E does not open its source. Ctrl+E still opens the embedded canvas
-of a Pixel Processor, Value Processor or FX-Map node.
+has no additional action. Ctrl+E (Command+E on Mac) follows the selected reference unless disabled
+in Graph preferences. It also opens embedded Pixel Processor, Value Processor and FX-Map graphs.
 
 Source-file watching is not implemented yet. The global Function Library reads `sbs://functions.sbs`.
 References currently identify graphs by name; renaming an external source graph requires recreating
@@ -218,12 +444,12 @@ kept with the state, but the CPU renderer does not show them.
 
 In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Display, Renderer) and
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
-the environment or the renderer in the Properties panel. Over the view: drag orbits, the middle
-button (or Alt+drag, or Ctrl with the right button) pans, the wheel and the right button zoom,
-Shift+drag turns the environment, Ctrl+Shift+drag (or the Light tool) moves the first point light,
-Shift+click (or the Select tool) selects the mesh; F frames, R puts the camera back, Shift+R also
-puts its properties back (with the Light tool: the light's position), Alt+S saves the render, Alt+C
-copies it, C and L pick the Camera and Light tools.
+the environment or the renderer in the Properties panel. Drag in the view to orbit. Middle drag or
+Ctrl+right drag (Command+right drag on Mac) pans. The wheel and Alt+right drag zoom.
+Physical Control+Shift+right drag turns the environment. Hold Shift to move the first point
+light with the left or right button, or Shift+click a mesh to select it. F frames the mesh,
+R resets position, and Shift+R resets the selected camera or light. Alt+S saves the render
+and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).
 
 ## 3D material assignment
 
@@ -265,7 +491,7 @@ Base function identifiers are `outputsize` (Integer2), `pixelsize` (Float2), and
 `graph.node.base {id, param, inheritance}` changes inheritance while keeping its function;
 add `value` to replace the function with a literal. Output size uses log2 dimensions in absolute
 mode and log2 offsets in relative modes. Its relative-mode function reads the inherited nominal
-`$size` and `$sizelog2`, before preview limits. Instances pass their resolved size to their child graph.
+`$size` and `$sizelog2`. Instances pass their resolved size to their child graph.
 Exposing or binding a parameter creates an editable, typed Get-node function. Literal edits and
 reset remove the old driver. Native parameters and instance inputs require their declared output
 type; color parameters use Float4 and enum parameters use Integer. Invalid functions remain editable
@@ -314,6 +540,7 @@ edit ends the group. Idle UI frames preserve explicitly requested automation gro
 windows. `ui.inspect.subgraph.target` identifies that Function target; its canvas rectangles and
 ports correspond to the same editor. Raw `command.run` calls retain their explicit command targets.
 
+Delete removes the selected nodes and links together in one undo step in the material, Function and FX-Map editors. For automation, `edit.delete` accepts `ids` and `wires` together. Each wire identifies its destination with `to` and `toPort`. `graph.wire.delete` deletes only the named links.
 
 Selection and clipboard commands (`graph.select`, `edit.selectAll`, `edit.copy`, `edit.cut`,
 `edit.paste`, `edit.duplicate`, `edit.delete`, their without-link/relink variants and upstream/downstream
@@ -321,7 +548,8 @@ selection) also work without a UI. They infer the active standalone Function Gra
 embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node id>` and explicit
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
-Function and FX-Map targets with explicit IDs.
+Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
+the active grid size in a single undo step, even when snapping during drags is off.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on
@@ -364,7 +592,7 @@ materialcraft-cli export Oak.mcmat build/oak --profile materialx --size 2048 \
 
 The ZIP contains a version marker (`material.json` with `{"version":3}`), a DEFLATE-compressed `source.sbs`, and the source assets its graphs reference under `resources/`. The sole graph at the root of the SBS document is the entry. Reachable helper graphs and functions have local paths under `Dependencies/`. Republish v1 and v2 archives from the original authoring project.
 
-`info` reads the entry's path, dimensions, supported resolutions, typed defaults, saved values, presets, image inputs and output usages. A cook starts from the saved values, applies the named preset, then applies each explicit override. `--set` accepts numbers, booleans, JSON vectors, colors and typed values such as `{"t":"float","v":0.7}`. The size is the longer side in pixels. The graph retains its aspect ratio within the supported powers of two from 16 to 8192. Use `--size 1024x512` to choose both sides. An omitted size uses the authored dimensions. An explicit size also sets the final dimensions of outputs fed by fixed-size nodes.
+`info` reads the entry's path, dimensions, supported resolutions, typed defaults, saved values, presets, image inputs and output usages. A cook starts from the saved values, applies the named preset, then applies each explicit override. `--set` accepts numbers, booleans, JSON vectors, colors and typed values such as `{"t":"float","v":0.7}`. The size is the longer side in pixels. The graph retains its aspect ratio within the supported powers of two from 1 to 8192. Use `--size 1024x512` to choose both sides. An omitted size uses the authored dimensions. An explicit size also sets the final dimensions of outputs fed by fixed-size nodes.
 
 TextureCraft requests `--profile maps` at its texture set's resolution and supplies mesh maps through repeated `--input identifier=path`. Common identifiers include `ambientOcclusion`, `curvature`, `thickness`, `position`, `worldNormal`, `normal`, `height`, `id`, `bentNormal`, `opacity`, `colorMap` and `worldDirection`. An image override uses the published preview binding’s color space when present. Otherwise the input’s declared usage determines the transfer, with the identifier as a fallback for untagged inputs. The JSON report lists each map's identifier, usage, filename, color space and actual dimensions.
 
@@ -372,7 +600,7 @@ The CLI's `--graph-path` selects a literal SBS path, including a numeric name, w
 
 The `materialx` profile writes `material.mtlx` with relative texture paths and an OpenPBR surface. Color textures default to sRGB PNG, data textures to linear 16-bit PNG, and out-of-range values to floating-point EXR. Both bake profiles write tangent-space Y+ normals. A directly connected Normal node supplies its evaluated convention, including through routing dots. Other normal sources default to Y+. Use `--normal-format directx` for a Y− source or `--normal-format opengl` for Y+. OpenPBR scalar and normal inputs require linear data. Height becomes signed EXR displacement in scene units using `(height - 0.5) × displacementScale`. The CLI accepts `--displacement-scale`. MaterialX texture filenames include a hash of the output name and bytes. Re-export writes the document last and keeps earlier texture versions, so a failed export leaves the previous material usable. Outputs without an OpenPBR connection are written alongside the document and listed in `unmapped`.
 
-The named profiles choose their own file names and formats. Use `--format` and `--pattern` with plain image export. `--normal-format` applies to both named profiles, and `--displacement-scale` applies to MaterialX. Profile EXR files are linear. Leave the color space automatic, or choose linear or raw explicitly.
+The named profiles choose their own file names and formats. Use `--format` and `--pattern` with plain image export. Omitting `depth` from a plain PNG export writes resolved U8 outputs at 8 bits and higher-precision outputs at 16 bits. An explicit depth applies to all selected outputs within the chosen format's limits. `--normal-format` applies to both named profiles, and `--displacement-scale` applies to MaterialX. Profile EXR files are linear. Leave the color space automatic, or choose linear or raw explicitly.
 
 | Command | Params |
 |---|---|
@@ -384,21 +612,58 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
 | `file.open` | `{path}` opens `.sbs` XML or an independent `.mcraft` ZIP. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content; also in `session.inspect` as `package.warnings` |
 | `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}`: `.sbs` writes XML and adjacent `resources/`; `.mcraft` writes a ZIP containing `package.sbs` and `resources/`. Unrecognized extensions get `.sbs` appended. Save Copy preserves the active path and modified state |
-| `file.saveAll` | Native only. `{}` saves every modified package that has a local file and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
+| `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
 | `folder.properties` / `folder.attributes` | `{folder, document?}` reads Identifier/Description; add `identifier?` and/or `description?` to edit. Folder attributes persist as native SBS group identifiers and descriptions. The reserved root Resources identifier cannot change |
 | `library.functions` | `{filter?}`: list reusable SBS functions with package URI, full graph path, typed ports and missing status |
 | `library.function.add` | `{graph, package? (default: sbs://functions.sbs), function?: FunctionGraphTarget, at?, snapToGrid?}`: insert a reference into the active Function or processor canvas |
 
+## Open-window sessions
+
+While Edit › Preferences › AI Agents › Let AI agents use this window is on ([Setting up an MCP client](#setting-up-an-mcp-client)),
+plain `mcp` (without `--headless`) sends tool calls to the open window, whose files are confined
+to the agent folders (`Documents/ArtCraft/Agents/MaterialCraft`; the CLI's roots do not change them);
+`agent_folders` names them. Only the person changes these settings. With the suite's `AI-MCP` flag
+(not on for users) the ArtCraft Launcher's switch decides instead of Let AI agents use this window, and the
+page also sets the folders and what happens while MaterialCraft is closed. In the window:
+
+- The path tools (`package_open`, `package_save`, `bitmap_import`, `outputs_export`,
+  `material_export`) take forward-slash paths relative to those folders, as without a window.
+  `package_save` without a path saves the package's own file only when it is in the save folder.
+- The window itself refuses host paths in `command_run` (the same rules as headless), File › Save,
+  Save all and Send to TextureCraft through `ui_menu_invoke`, and `ui.set` of `recent`, `export` and
+  `exportDraft` (they name files). The clicks and shortcuts an agent's `ui_input` makes are held to
+  the same rules through the frame that runs its last event (File › Save by Ctrl+S, Open Recent, the
+  Export window's Export). A file dialog an agent's click opens is the person's: what they pick is
+  used. Nothing is written in the settings folder, even when a save folder holds it.
+- `command_batch` runs its steps one by one in the window, stopping at the first error. `view_render`
+  runs without a window; in the window use `view_screenshot` and `ui_screenshot`. Screenshots are downscaled to 2048 px a side, so a reply
+  stays within the agent server's 8 MiB.
+
 ## MCP tools
+
+`materialcraft-cli mcp` speaks MCP on stdin/stdout (stdout carries only protocol messages):
+
+- **Headless** (`--headless`, [Setting up an MCP client](#setting-up-an-mcp-client)): an in-process session on the atomic
+  sample, with files only below the roots (none without them).
+- **Open window** (plain `mcp`, [Open-window sessions](#open-window-sessions)): tool calls go to
+  the open window while agents may use it, otherwise to a session without a window over the roots;
+  `--when-closed launch|headless|error` decides what happens while agents may use MaterialCraft but
+  it is closed. A session that went without a window stays so until the MCP client restarts it.
+- **Bridge** (deprecated, goes away in the next release; it says so on stderr): `--bridge <port>`
+  forwards to a running `materialcraft --control <port>`. It takes neither `--headless` nor
+  `--when-closed`.
 
 `session_inspect`, `command_list`, `command_run`, `command_batch`, `library_list`, `graph_new`,
 `node_add`, `node_connect`, `node_param`, `package_open`, `package_save`, `bitmap_import`,
-`outputs_export`, `material_export`, `view_render` (headless) and, bridged to the app, `view_screenshot`,
-`ui_screenshot`, `ui_inspect`, `ui_menu_invoke`, `ui_input`. Bridged to the app, `package_save`
-without a path runs File > Save through `ui.menu.invoke`, so it returns that call's error when a
-dialog or prompt blocks it. `package_open` opens `.mcmat` files
+`outputs_export`, `material_export`, `view_render` (headless), `agent_folders` and, in the open
+window (or bridged to the app), `view_screenshot`, `ui_screenshot`, `ui_inspect` (with `agents`:
+`port`, `launchFlags`, `problem`, `mcpFlag`, `allowed`), `ui_menu_invoke`, `ui_input`.
+`agent_folders` answers where the session opens and saves files: `{read_folder, write_folder,
+confined}`, each folder a path or `null`. Bridged to the app, `package_save` without a path runs
+File > Save through `ui.menu.invoke`, so it returns that call's error when a dialog or prompt
+blocks it. `package_open` opens `.mcmat` files
 too. `material_export` accepts `{path, graph?}` and publishes below the write root. Use
 `outputs_export` to bake variations with `profile`, `size`, `preset`, `values` and `inputs`.
 Image paths are relative to the read root and the destination is relative to the write root.
@@ -413,10 +678,11 @@ pass `merge: true` to continue one gesture; an ordinary request ends that merge.
 still coalesce until release. `material_export` uses the headless write-root capability and does not
 expose unrestricted engine file paths.
 
-Bitmap Color space selects sRGB or Linear. `graph.input.bind` accepts `linear: true` for normal,
-height and other data maps. Input preview bindings persist in native SBS graph options with the
-`materialcraft.previewImage.` and `materialcraft.previewLinear.` prefixes; these options describe
-MaterialCraft editor previews and do not establish external application interoperability.
+SBS image inputs store the package resource URL in the input bridge's `bitmapresourcepath`.
+Both imported bindings and newly bound images use the resource file's color interpretation by default.
+`graph.input.bind` accepts `linear: true` to keep the original levels of normal, height and other
+data maps, or `linear: false` for sRGB color. MaterialCraft preserves its explicit preview
+interpretations in graph options and reads bindings from older files that use those options.
 
 ### Shared graph items and classification metadata
 
@@ -444,13 +710,25 @@ when a signal ends the process. Errors are `error: <message>` on stderr. `--vers
 and no arguments print the help on stderr and exit 2. The listings (`info`, `commands`, `nodes`, `cook`, `render`)
 print JSON because agents read them; there is no `--json` flag to ask for it.
 
-- **Environment.** `MATERIALCRAFT_CONTROL_TOKEN` is the one variable the CLI reads for a flag (`mcp --bridge`'s
-  `--token`); the flag wins, an empty or blank variable counts as unset, and `--help` never shows its value. No
-  variable grants file access (roots come from `--read-root`/`--write-root`) or replaces a file. The app's own
-  `MATERIALCRAFT_NO_PREFS` is a setting of the engine, not a flag fallback.
+- **Environment.** Two variables. `MATERIALCRAFT_CONTROL_TOKEN` is the token of `mcp --bridge` when `--token` is
+  not given; the flag wins, an empty or blank variable counts as unset, and `--help` never shows its value.
+  `MATERIALCRAFT_COMPUTE` picks the cooking device of one command: `cpu` (the default for a single command), `auto`
+  or `gpu` (eligible GPU filters). Batches and servers select GPU filters themselves. No variable grants file access
+  (roots come from `--read-root`/`--write-root`) or replaces a file. The app's own `MATERIALCRAFT_NO_PREFS` is a
+  setting of the engine, not a flag fallback.
+- **`mcp`.** Plain `mcp` uses the open MaterialCraft window while agents may use it (Edit > Preferences > AI Agents >
+  Let AI agents use this window), and its files are the agent folders there. `--headless` is a session without a
+  window: it needs both `--automation-read-root` and `--automation-write-root`, and it refuses to start without them
+  (plain `mcp` without a window needs them too). `--when-closed launch|headless|error` decides what happens while the
+  app is closed; it doesn't combine with `--headless` or `--bridge`. `--bridge <port> [--token <token>]` drives an app
+  started with `--control`; it is deprecated and prints a notice on stderr.
 - **Replacing files.** `run -o` onto the file it opened needs `--in-place`; `publish` and `render` never replace
-  their input.
+  their input. `-o` names the file the engine writes: `.sbs` is added unless the name already ends in `.sbs` or
+  `.mcraft`, so `-o package` writes `package.sbs`, and that is what is compared with the input.
 - **Packages.** The Linux packages (deb, rpm, tar.gz) and the FreeBSD package install `materialcraft-cli`'s man pages
   and its bash, zsh and fish completions. The Nightly builds rename the CLI (`materialcraft-nightly-cli`) and ship
   none; macOS and Windows are outside RFC-0018's scope.
+- **Paths.** The engine's commands take paths as JSON text, so a path that isn't valid Unicode is refused by name
+  for them (`run` and `batch`); `render`'s output path is written as given. This is an unmet rule of RFC-0018: its
+  paths must stay usable through execution, and the JSON protocol can't carry them.
 - **Not yet.** The ast-grep scan of RFC-0018 section 3 is not switched on.

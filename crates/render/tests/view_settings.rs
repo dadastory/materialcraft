@@ -46,6 +46,38 @@ fn display(linear: f32) -> u8 {
 }
 
 #[test]
+fn zero_exposure_renders_a_metered_gray_card_at_reference_brightness() {
+    let gray = Maps { base_color: Some(Image::filled(2, 2, Kind::Color, [0.18, 0.18, 0.18, 1.0])), ..Maps::default() };
+    let mut view = View3d { env_enabled: false, shader: Shader::Lambert, ..plain() };
+    view.ambient.color = [1.0; 3];
+    let card = |view: &View3d| center(&frame("sphere", &gray, view));
+
+    view.color_space = ColorSpace::Srgb;
+    assert!(card(&view).iter().all(|v| v.abs_diff(display(0.18)) <= 1));
+    view.color_space = ColorSpace::Aces;
+    let neutral = card(&view);
+    // The reference-exposure filmic fit puts 18% scene gray near 14% linear display light.
+    assert!(neutral.iter().all(|v| v.abs_diff(display(0.14)) <= 3), "{neutral:?}");
+    view.exposure = 1.0;
+    assert!(brightness(card(&view)) > brightness(neutral));
+    view.shader = Shader::Unlit;
+    assert!(card(&view).iter().all(|v| v.abs_diff(display(0.18)) <= 1));
+}
+
+#[test]
+fn the_default_studio_separates_the_two_visible_cube_faces() {
+    let faces = |view: &View3d| {
+        let shown = frame("rounded_cube", &Maps::default(), view);
+        let left = brightness(pixel(&shown, WIDTH / 2 - HEIGHT / 8, HEIGHT / 2));
+        let right = brightness(pixel(&shown, WIDTH / 2 + HEIGHT / 5, HEIGHT / 2));
+        left.abs_diff(right)
+    };
+    let studio = View3d::default();
+    let front_lit = View3d { env_rotation: 0.0, ..studio.clone() };
+    assert!(faces(&studio) > 2 * faces(&front_lit));
+}
+
+#[test]
 fn the_uniform_background_shows_as_chosen_in_either_color_space() {
     for color_space in [ColorSpace::Aces, ColorSpace::Srgb] {
         let view = View3d { background_color: [0.5, 0.1, 0.02], color_space, ..plain() };
@@ -75,7 +107,8 @@ fn a_new_view_stands_in_front_of_a_gray_backdrop_that_darkens_toward_the_corners
 #[test]
 fn the_environment_background_differs_from_the_uniform_one_and_turns_with_the_environment() {
     let uniform = frame("sphere", &Maps::default(), &plain());
-    let environment = View3d { background: Background::Environment, ..plain() };
+    // Aim toward the studio softbox. Its rotation is visible even after display quantization.
+    let environment = View3d { background: Background::Environment, yaw: -165.0, pitch: -30.0, env_rotation: 0.0, ..plain() };
     let shown = frame("sphere", &Maps::default(), &environment);
     assert_ne!(pixel(&shown, 0, 0), pixel(&uniform, 0, 0));
 

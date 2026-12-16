@@ -1,127 +1,99 @@
 use super::FunctionEditor;
-use crate::{MaterialCraftApp, graph::edit_menu, i18n::tr, menus};
+use crate::{
+    MaterialCraftApp,
+    graph::{add_node_menu, edit_menu, wire_actions},
+    i18n::tr,
+};
+use craft_ui::contract::ShowContainer as _;
 use egui::Ui;
-use materialcraft_engine::FunctionEdit;
+use materialcraft_engine::SelectionTarget;
 use serde_json::json;
 
-pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, node: Option<u32>) {
-    ui.set_min_width(290.0);
-    if let Some(node) = node {
-        node_actions(app, editor, ui, node);
-    } else {
-        background_actions(app, editor, ui);
+/// The canvas menu, held open from the right click that opened it (`FunctionEditor::open_menu`) until a row runs or
+/// it is dismissed: the node's rows, or the empty canvas's.
+pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, graph: &craft_ui::graph::NodeGraphResponse<()>) {
+    if !editor.menu_open {
+        return;
     }
-    selection_actions(app, editor, ui);
+    let mut rows = match editor.menu_node {
+        Some(id) => node_actions(app, editor, id),
+        None => background_actions(app, editor),
+    };
+    if let Some(keymap) = craft_ui::runtime::commands::keymap(ui.ctx()) {
+        // A contextual action can supply a graph or paste position. Its shortcut targets the current editor.
+        for row in &mut rows {
+            if let craft_menu::Node::Item(item) = row {
+                // The framework's focused Select All command also dispatches to the app's edit.selectAll.
+                let focused = match item.command.id.as_str() {
+                    "edit.selectAll" => "edit.select_all",
+                    id => id,
+                };
+                item.shortcut = keymap.shown_chord(&item.command).or_else(|| keymap.shown_chord(&craft_keymap::CommandRef::new(focused)));
+            }
+        }
+    }
+    let anchor = editor.view.to_screen(craft_behavior::kurbo::Point::new(f64::from(editor.menu_at.x), f64::from(editor.menu_at.y)));
+    let opener = &graph.collection.response;
+    let menu = craft_ui::menu::Menu::context(tr("Function graph"), opener)
+        .opened_by(opener, craft_ui::contract::Trigger::Manual)
+        .anchor(craft_ui::contract::overlay::Anchor::Point(anchor));
+    let _ = menu
+        .open(craft_ui::contract::Bind::bound(&mut editor.menu_open))
+        .show(ui, |ui, _| craft_menu::context::rows_with_icons(ui, &rows, crate::graph::add_node_menu::node_icon));
 }
 
-fn node_actions(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, node: u32) {
-    annotations(app, editor, ui);
-    if ui.button(tr("Copy info to clipboard")).clicked() {
-        if let Some(info) = app.run("graph.function.node.info", json!({"target": editor.command_target(), "id": node}))
-            && let Some(text) = info.get("text").and_then(serde_json::Value::as_str)
-        {
-            ui.ctx().copy_text(text.into());
-        }
-        ui.close();
+/// The Add Comment and Add Frame rows at the menu's point.
+fn annotations(editor: &FunctionEditor) -> [craft_menu::Node; 2] {
+    let at = editor.menu_at;
+    [
+        edit_menu::row("ui.function.annotate", "Add Comment", json!({"command":"graph.comment.add", "params":{"at":[at.x, at.y]}})),
+        edit_menu::row("ui.function.annotate", "Add Frame", json!({"command":"graph.frame.add", "params":{"rect":[at.x, at.y, 400, 260]}})),
+    ]
+}
+
+fn node_actions(app: &MaterialCraftApp, editor: &FunctionEditor, node: u32) -> Vec<craft_menu::Node> {
+    let mut rows = Vec::from(annotations(editor));
+    rows.push(edit_menu::row("ui.function.copyInfo", "Copy info to clipboard", json!({"id":node})));
+    if editor.current(app).and_then(|g| g.node(node)).is_some_and(|n| n.instance.is_some()) {
+        rows.push(edit_menu::row("ui.function.openReference", "Open reference", json!({"id":node})));
     }
-    ui.separator();
-    if editor.current(app).and_then(|graph| graph.node(node)).is_some_and(|node| node.instance.is_some()) && ui.button(tr("Open reference")).clicked() {
-        editor.open_reference = Some(node);
-        ui.close();
-    }
-    if let Some(graph) = editor.current(app)
-        && graph.node(node).is_some_and(|node| materialcraft_engine::nodes::function::can_be_output(&node.op))
+    if let (Some(graph), Some(target)) = (editor.current(app), editor.command_target())
+        && graph.node(node).is_some_and(|n| materialcraft_engine::nodes::function::can_be_output(&n.op))
     {
-        let output = graph.output == Some(node);
-        let compatible = editor
-            .command_target()
-            .zip(app.session.graph().ok())
-            .is_some_and(|(target, document)| materialcraft_engine::function_output::validate(document, &target, graph, node).is_ok());
-        if ui.add_enabled(editor.selection.len() == 1 && !output && compatible, egui::Button::new(tr("Set as output node"))).clicked() {
-            editor.edit(app, FunctionEdit::Output { id: node }, false);
-            ui.close();
-        }
-        ui.separator();
+        let enabled = editor.selection.len() == 1
+            && graph.output != Some(node)
+            && app.session.graph().ok().is_some_and(|doc| materialcraft_engine::function_output::validate(doc, &target, graph, node).is_ok());
+        let row = edit_menu::row("ui.function.setOutput", "Set as output node", json!({"id":node}));
+        rows.push(if enabled { row } else { row.enabled(false) });
     }
-    let label = format!("{} ({})", tr("Create graph from selection"), editor.selection.len());
     let command = "graph.createFromSelection";
-    if edit_menu::button(ui, &label, command, super::actions::editor_enabled(app, editor, command).unwrap_or(false)) {
-        super::actions::invoke_editor(app, editor, command);
+    let label = format!("{} ({})", tr("Create graph from selection"), editor.selection.len());
+    let extract = craft_menu::Item::new(craft_keymap::CommandRef::new(command), label);
+    rows.push(craft_menu::Node::Item(extract).enabled(super::actions::editor_enabled(app, editor, command).unwrap_or(false)));
+    rows.extend(edit_menu::selected_rows());
+    if let Some(target) = editor.command_target()
+        && let Some(row) = wire_actions::swap_row(app, &editor.selected_wire_refs(app), Some(&SelectionTarget::Function(target)))
+    {
+        rows.push(row);
     }
+    rows
 }
 
-fn background_actions(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui) {
-    let Some(target) = editor.command_target() else { return };
-
-    let mut add = None;
-    ui.menu_button(tr("Add node"), |ui| {
-        let entries =
-            target.available_operations(&app.session).filter(|operation| operation.id != "passthrough").map(|operation| (operation.id, operation.label, ""));
-        add = crate::graph::add_node_menu::show(app, ui, entries);
-    });
-    annotations(app, editor, ui);
-    if edit_menu::button(ui, "Add Navigation pin", "graph.pin.add", true) {
-        app.run("graph.pin.add", json!({"at": [editor.menu_at.x, editor.menu_at.y]}));
-        editor.selection.clear();
+fn background_actions(app: &MaterialCraftApp, editor: &FunctionEditor) -> Vec<craft_menu::Node> {
+    let Some(target) = editor.command_target() else { return Vec::new() };
+    let at = editor.menu_at;
+    let entries = target.available_operations(&app.session).filter(|op| op.id != "passthrough").map(|op| (op.id, op.label, ""));
+    let nodes = add_node_menu::rows("ui.function.add", entries, |id| json!({"operation":id, "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid}));
+    // The operations sit in an Add node submenu, as in the other graphs: listed inline they pushed every other row far
+    // below the window.
+    let mut rows = vec![craft_menu::Node::submenu(tr("Add node"), nodes)];
+    rows.extend(annotations(editor));
+    rows.push(edit_menu::row("ui.function.annotate", "Add Navigation pin", json!({"command":"graph.pin.add", "params":{"at":[at.x, at.y]}})));
+    rows.push(edit_menu::row("ui.function.add", "Add Dot node", json!({"operation":"passthrough", "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid})));
+    rows.push(edit_menu::row("file.save", "Save package", json!({})));
+    rows.extend(edit_menu::selection_rows(editor.selection_parameters("edit.selectAll")));
+    if let Some(row) = wire_actions::swap_row(app, &editor.selected_wire_refs(app), Some(&SelectionTarget::Function(target))) {
+        rows.push(row);
     }
-    if ui.button(tr("Add Dot node")).clicked() {
-        add = Some("passthrough");
-        ui.close();
-    }
-    ui.separator();
-    if edit_menu::button(ui, "Save package", "file.save", menus::enabled(app, "file.save")) {
-        menus::invoke(app, ui.ctx(), "file.save");
-    }
-    for (label, command) in [("Paste", "edit.paste"), ("Paste without link", "edit.pasteWithoutLinks"), ("Select all", "edit.selectAll")] {
-        selection_action(app, editor, ui, label, command);
-    }
-    for (label, command) in [("Previous pin", "ui.graph.previousPin"), ("Next pin", "ui.graph.nextPin")] {
-        if edit_menu::button(ui, label, command, menus::enabled(app, command)) {
-            crate::graph::actions::invoke(app, command);
-            editor.set_camera(app.ui.graph_camera);
-        }
-    }
-    ui.separator();
-    if let Some(operation) = add {
-        editor.edit(app, FunctionEdit::Add { operation: operation.into(), at: editor.menu_at.into(), snap: app.ui.prefs.snap_to_grid }, false);
-    }
-}
-
-fn annotations(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui) {
-    for (label, command, parameters) in [
-        ("Add Comment", "graph.comment.add", json!({"at": [editor.menu_at.x, editor.menu_at.y]})),
-        ("Add Frame", "graph.frame.add", json!({"rect": [editor.menu_at.x, editor.menu_at.y, 400, 260]})),
-    ] {
-        if edit_menu::button(ui, label, command, true) {
-            app.run(command, parameters);
-            editor.selection.clear();
-        }
-    }
-}
-
-fn selection_actions(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui) {
-    for (label, command) in [
-        ("Copy selection", "edit.copy"),
-        ("Delete selection", "edit.delete"),
-        ("Delete and relink", "edit.deleteRelink"),
-        ("Duplicate selection", "edit.duplicate"),
-        ("Duplicate selection without link", "edit.duplicateWithoutLinks"),
-        ("Select upstream nodes", "graph.selectUpstream"),
-        ("Select downstream nodes", "graph.selectDownstream"),
-    ] {
-        selection_action(app, editor, ui, label, command);
-    }
-    let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
-    if crate::graph::wire_actions::swap_button(app, ui, &editor.selected_wires, target.as_ref()) {
-        crate::graph::wire_actions::edit(app, &mut editor.selected_wires, target, "graph.wire.swap");
-        ui.close();
-    }
-    selection_action(app, editor, ui, "Disable selection", "graph.node.disable");
-}
-
-fn selection_action(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, label: &str, command: &str) {
-    let enabled = super::actions::editor_enabled(app, editor, command).unwrap_or_else(|| menus::enabled(app, command));
-    if edit_menu::button(ui, label, command, enabled) && !super::actions::invoke_editor(app, editor, command) {
-        app.run(command, json!({}));
-    }
+    rows
 }

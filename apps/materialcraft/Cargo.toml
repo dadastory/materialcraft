@@ -24,9 +24,20 @@ thiserror = { workspace = true }
 rfd = { workspace = true }
 # The Nightly session record is written atomically (src/nightly_session.rs).
 craft-atomic = { workspace = true }
+# Nightly profile isolation, launch protocol, and security fence (src/launch_profile.rs, src/profile_root.rs).
+craft-nightly = { workspace = true }
+# Agents in the open window: the ArtCraft Launcher's switch and the stale connection file at start.
+craft-control = { workspace = true, features = ["agents"] }
 
 # The window frame's choice applies before the window exists.
 craft-window = { workspace = true, features = ["ui"] }
+# Where the settings document lives (`settings_location`).
+craft-settings = { workspace = true }
+# The control port's requests reach the app through the library channel.
+craft-automation = { workspace = true }
+# The control server answers for the main window's host. The system fonts draw the scripts the built-in faces
+# lack (Arabic), so the language list can offer them.
+craft-ui = { workspace = true, features = ["system_fonts"] }
 
 # The Windows update helper is a copy of this program started with `--finish-update`.
 [target.'cfg(windows)'.dependencies]

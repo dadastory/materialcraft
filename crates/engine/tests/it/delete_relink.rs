@@ -17,7 +17,7 @@ fn connect(s: &mut Session, from: u64, to: u64, port: &str) {
 fn relink_uses_the_first_declared_input_regardless_of_wire_creation_order() {
     for background_first in [true, false] {
         let mut s = new_session();
-        s.preview_size = Some(32);
+        s.graph_mut().unwrap().size = [5; 2];
         let foreground = node(&mut s, "uniform");
         let background = node(&mut s, "uniform");
         run(&mut s, "graph.node.param", json!({"id": foreground, "param": "color", "value": [0.8, 0.4, 0.2, 1.0]}));

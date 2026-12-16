@@ -1,34 +1,34 @@
-/// A page of the Preferences window, listed down its left side
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PreferencesPage {
-    #[default]
-    General,
-    Projects,
-    Graph,
-    View3d,
-    Library,
-    Shortcuts,
-}
+//! The ids of the Preferences pages, which `UiState::preferences_page` and `ui.set {preferencesPage}` name, and
+//! their English titles, in the order the page list shows them.
 
-impl PreferencesPage {
-    pub const ALL: [PreferencesPage; 6] = [
-        PreferencesPage::General,
-        PreferencesPage::Projects,
-        PreferencesPage::Graph,
-        PreferencesPage::View3d,
-        PreferencesPage::Library,
-        PreferencesPage::Shortcuts,
-    ];
+/// General: recent packages, history, language, appearance, views, autosave and previews.
+pub(crate) const GENERAL: &str = "general";
+/// Projects: the default 3D view.
+pub(crate) const PROJECTS: &str = "projects";
+/// Graph: how the graph canvases respond.
+pub(crate) const GRAPH: &str = "graph";
+/// 3D View: what a new 3D view shows and how its camera moves.
+pub(crate) const VIEW3D: &str = "view3d";
+/// Library: previews, their cache and the layout.
+pub(crate) const LIBRARY: &str = "library";
+/// Application and node creation shortcuts.
+pub(crate) const SHORTCUTS: &str = "shortcuts";
+/// AI Agents: agents in the open window, shown on the desktop; it follows the others.
+pub(crate) const AGENTS: &str = "agents";
+/// Every page id every build shows, in list order.
+pub(crate) const PAGES: [&str; 6] = [GENERAL, PROJECTS, GRAPH, VIEW3D, LIBRARY, SHORTCUTS];
 
-    /// The English name in the page list; the UI translates it
-    pub fn label(self) -> &'static str {
-        match self {
-            PreferencesPage::General => "General",
-            PreferencesPage::Projects => "Projects",
-            PreferencesPage::Graph => "Graph",
-            PreferencesPage::View3d => "3D View",
-            PreferencesPage::Library => "Library",
-            PreferencesPage::Shortcuts => "Shortcuts",
-        }
-    }
-}
+/// The General page's title.
+pub(super) const GENERAL_TITLE: &str = "General";
+/// The Projects page's title.
+pub(super) const PROJECTS_TITLE: &str = "Projects";
+/// The Graph page's title.
+pub(super) const GRAPH_TITLE: &str = "Graph";
+/// The 3D View page's title.
+pub(super) const VIEW3D_TITLE: &str = "3D View";
+/// The Library page's title.
+pub(super) const LIBRARY_TITLE: &str = "Library";
+/// The Shortcuts page's title.
+pub(super) const SHORTCUTS_TITLE: &str = "Shortcuts";
+/// The AI Agents page's title.
+pub(super) const AGENTS_TITLE: &str = "AI Agents";

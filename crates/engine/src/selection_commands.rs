@@ -108,7 +108,7 @@ fn run(session: &mut Session, command: &str, parameters: &Json, target: Selectio
     }
     let copied_count = selection.len();
     let at = crate::commands::point(parameters, "at").unwrap_or([0.0; 2]);
-    let snap = parameters.get("snapToGrid").and_then(Json::as_bool).unwrap_or(false);
+    let snap = session.snap_grid(parameters.get("snapToGrid").and_then(Json::as_bool).unwrap_or(false));
     let supplied: Option<EmbeddedClipboard> =
         parameters.get("clip").cloned().map(serde_json::from_value).transpose().map_err(|error| bad(command, error.to_string()))?;
     let clipboard = supplied.as_ref().or(session.embedded_clipboard.as_ref());
@@ -167,7 +167,7 @@ fn apply<G: graph_edit::EditableGraph + Clone>(
     clipboard: &[G::Node],
     command: &str,
     at: [f32; 2],
-    snap: bool,
+    snap: Option<u32>,
 ) -> Result<(Option<G>, Vec<G::Node>)> {
     if !matches!(command, "edit.selectAll" | "edit.selectNone") {
         let present: std::collections::BTreeSet<_> = graph.nodes().iter().map(G::id).collect();

@@ -247,6 +247,18 @@ fn function_link_swap_rejects_cycles_and_invalid_selections_atomically() {
     assert_eq!(session.history(), history);
 }
 
+/// Guards the grid snap size in Function graphs (review on #347): an add snaps to `graph.grid.size`.
+#[test]
+fn function_nodes_snap_to_the_grid_size() {
+    for kind in ["graph", "parameter", "dynamic", "pattern"] {
+        let (mut session, target) = function_session(kind);
+        execute(&mut session, "graph.grid.size", &json!({"size": 10})).unwrap();
+        let edit = json!({"target": target, "edit": {"action": "add", "operation": "const_float1", "at": [44, -46], "snap": true}});
+        let id = execute(&mut session, "graph.function.edit", &edit).unwrap()["id"].as_u64().unwrap() as u32;
+        assert_eq!(target.current(&session).unwrap().node(id).unwrap().pos, [40.0, -50.0], "{kind}");
+    }
+}
+
 #[test]
 fn creation_and_connections_use_the_same_rules_for_every_function_target() {
     for kind in ["graph", "parameter", "dynamic", "pattern"] {
@@ -475,7 +487,7 @@ fn selection_commands_work_without_a_ui_for_every_function_target() {
 }
 
 #[test]
-fn rejected_function_duplicate_preserves_document_selection_clipboard_and_history() {
+fn large_function_duplicate_undo_and_rejected_paste_preserve_the_document_and_history() {
     let (mut session, target) = function_session("graph");
     let mut graph = FunctionGraph::default();
     for _ in 0..2049 {
@@ -487,8 +499,17 @@ fn rejected_function_duplicate_preserves_document_selection_clipboard_and_histor
     let before = session.pkg.clone();
     let selection = session.selection.clone();
     let clipboard = serde_json::to_value(&session.embedded_clipboard).unwrap();
+    execute(&mut session, "edit.duplicate", &json!({})).unwrap();
+    assert_eq!(target.current(&session).unwrap().nodes.len(), 2 * selection.len());
+    assert_eq!(serde_json::to_value(&session.embedded_clipboard).unwrap(), clipboard);
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.pkg, before);
+    execute(&mut session, "edit.selectAll", &json!({})).unwrap();
+    let Some(materialcraft_engine::EmbeddedClipboard::Function { nodes, .. }) = &mut session.embedded_clipboard else { panic!("expected function clipboard") };
+    nodes[1].id = nodes[0].id;
+    let clipboard = serde_json::to_value(&session.embedded_clipboard).unwrap();
     let history = session.history();
-    assert!(execute(&mut session, "edit.duplicate", &json!({})).is_err());
+    assert!(execute(&mut session, "edit.paste", &json!({})).is_err());
     assert_eq!(session.pkg, before);
     assert_eq!(session.selection, selection);
     assert_eq!(serde_json::to_value(&session.embedded_clipboard).unwrap(), clipboard);
@@ -625,7 +646,7 @@ fn library_samplers_read_image_inputs_in_both_processors() {
         for sampler in ["samplelum", "samplecol"] {
             let mut session = new_session();
             session.graph_mut().unwrap().format = materialcraft_engine::core::OutputFormat::F32;
-            session.preview_size = Some(16);
+            session.graph_mut().unwrap().size = [4; 2];
             let color = [0.25, 0.5, 0.75, 1.0];
             let image = NodeId(
                 execute(&mut session, "graph.node.add", &json!({"def": "uniform", "params": {"color_mode": true, "color": color}})).unwrap()["id"]
@@ -648,14 +669,29 @@ fn library_samplers_read_image_inputs_in_both_processors() {
             session.cook();
 
             if definition == "value_processor" {
-                let expected = if sampler == "samplecol" { Value::Float4(color) } else { Value::Float(color[0]) };
+                let expected = if sampler == "samplecol" { Value::Float4(color) } else { Value::Float(0.5) };
 
                 assert_eq!(session.cooked.value(owner, 0), Some(&expected));
             } else {
-                let expected = if sampler == "samplecol" { color } else { [color[0], color[0], color[0], 1.0] };
+                let expected = if sampler == "samplecol" { color } else { [0.5, 0.5, 0.5, 1.0] };
 
                 assert_eq!(session.cooked.image(owner, 0).unwrap().get(0, 0, false), expected);
             }
         }
+    }
+}
+
+#[test]
+fn a_stale_node_in_a_mixed_delete_preserves_the_wire_and_undo_history() {
+    let mut session = new_session();
+    let a = execute(&mut session, "graph.node.add", &json!({"def": "uniform"})).unwrap()["id"].clone();
+    let b = execute(&mut session, "graph.node.add", &json!({"def": "blur"})).unwrap()["id"].clone();
+    execute(&mut session, "graph.connect", &json!({"from": a, "to": b})).unwrap();
+    let before = session.pkg.clone();
+    let history = session.history();
+    for ids in [json!([u64::MAX]), json!(["invalid"])] {
+        assert!(execute(&mut session, "edit.delete", &json!({"ids": ids, "wires": [{"to": b, "toPort": "input"}]})).is_err());
+        assert_eq!(session.pkg, before);
+        assert_eq!(session.history(), history);
     }
 }

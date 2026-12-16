@@ -56,7 +56,7 @@ fn function(session: &mut Session, parameters: &Json) -> Result<Json> {
     if let FunctionEdit::Output { id } = &edit {
         crate::function_output::validate(session.graph()?, &target, &graph, *id).map_err(|error| bad("graph.function.edit", error))?;
     }
-    let result = edit.apply(&mut graph).map_err(|error| bad("graph.function.edit", error))?;
+    let result = edit.apply(&mut graph, session.grid_size).map_err(|error| bad("graph.function.edit", error))?;
     crate::graph_validation::function(&graph).map_err(|error| bad("graph.function.edit", error))?;
     let key = (parameters.get("merge").and_then(Json::as_bool) == Some(true))
         .then(|| edit.merge_key())
@@ -79,7 +79,7 @@ fn pattern(session: &mut Session, parameters: &Json) -> Result<Json> {
     let mut graph = (**graph).clone();
     let edit: PatternEdit =
         serde_json::from_value(parameters.get("edit").cloned().unwrap_or(Json::Null)).map_err(|error| bad("graph.pattern.edit", error.to_string()))?;
-    let result = edit.apply(&mut graph).map_err(|error| bad("graph.pattern.edit", error))?;
+    let result = edit.apply(&mut graph, session.grid_size).map_err(|error| bad("graph.pattern.edit", error))?;
     crate::graph_validation::pattern(&graph).map_err(|error| bad("graph.pattern.edit", error))?;
     let key = (parameters.get("merge").and_then(Json::as_bool) == Some(true))
         .then(|| edit.merge_key())

@@ -1,6 +1,6 @@
 //! Edit menu: clipboard, duplicate, delete and selection
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value as J, json};
 
@@ -13,7 +13,7 @@ use crate::{Result, Session, cmd};
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("edit.copy", "Copy selection", [], Some("Ctrl+C"), "{ids?} copies nodes (and the wires between them)", has_selection, copy),
-        cmd!("edit.cut", "Cut selection", [], Some("Ctrl+X"), "{ids?}", has_selection, cut),
+        cmd!("edit.cut", "Cut selection", [], None, "{ids?}", has_selection, cut),
         cmd!("edit.paste", "Paste", [], Some("Ctrl+V"), "{at? [x, y], clip? (JSON from edit.copy)} pastes nodes, selected", has_clip_or_param, paste),
         cmd!(
             "edit.duplicate",
@@ -28,7 +28,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "edit.pasteWithoutLinks",
             "Paste without link",
             [],
-            Some("Ctrl+Shift+V"),
+            None,
             "{at?, snapToGrid?} pastes without incoming links",
             has_clip_or_param,
             |session, parameters| {
@@ -50,7 +50,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                 duplicate(session, &J::Object(parameters))
             }
         ),
-        cmd!("edit.delete", "Delete selection", [], Some("Delete"), "{ids?}", has_deletable_selection, delete),
+        cmd!(
+            "edit.delete",
+            "Delete selection",
+            [],
+            Some("Delete"),
+            "{ids?, wires?: [{to, toPort}]} removes selected nodes and links in one undo step",
+            has_deletable_selection,
+            delete
+        ),
         cmd!(
             "edit.deleteRelink",
             "Delete and relink",
@@ -79,6 +87,7 @@ fn has_clip_or_param(s: &Session) -> std::result::Result<(), String> {
 
 fn clip_of(s: &Session, ids: &[NodeId]) -> Result<Clip> {
     let g = s.graph()?;
+    let ids: std::collections::BTreeSet<_> = ids.iter().copied().collect();
     Ok(Clip {
         nodes: g.nodes.iter().filter(|n| ids.contains(&n.id)).cloned().collect(),
         connections: g.connections.iter().filter(|c| ids.contains(&c.from) && ids.contains(&c.to)).cloned().collect(),
@@ -102,7 +111,7 @@ fn cut(s: &mut Session, p: &J) -> Result<J> {
 }
 
 /// Insert copied nodes and their wires with fresh ids
-fn insert_clip(s: &mut Session, clip: &Clip, at: Option<[f32; 2]>, offset: [f32; 2], outer: &[Connection], snap: bool) -> Result<Vec<NodeId>> {
+fn insert_clip(s: &mut Session, clip: &Clip, at: Option<[f32; 2]>, offset: [f32; 2], outer: &[Connection], snap: Option<u32>) -> Result<Vec<NodeId>> {
     let g = s.graph_mut()?;
     let min = clip.nodes.iter().fold([f32::MAX, f32::MAX], |m, n| [m[0].min(n.pos[0]), m[1].min(n.pos[1])]);
     let shift = match at {
@@ -119,16 +128,34 @@ fn insert_clip(s: &mut Session, clip: &Clip, at: Option<[f32; 2]>, offset: [f32;
         c.pos = crate::graph_grid::translate(n.pos, shift, snap);
         g.nodes.push(c);
     }
-    for c in &clip.connections {
-        if let (Some(a), Some(b)) = (map.get(&c.from), map.get(&c.to)) {
-            let _ = g.connect(*a, &c.from_port, *b, &c.to_port);
-        }
+    let mut wires: Vec<_> = clip
+        .connections
+        .iter()
+        .filter_map(|c| Some(Connection { from: *map.get(&c.from)?, from_port: c.from_port.clone(), to: *map.get(&c.to)?, to_port: c.to_port.clone() }))
+        .collect();
+    if !outer.is_empty() {
+        let present: std::collections::BTreeSet<_> = g.nodes.iter().map(|n| n.id).collect();
+        wires.extend(
+            outer
+                .iter()
+                .filter(|c| present.contains(&c.from))
+                .filter_map(|c| Some(Connection { from: c.from, from_port: c.from_port.clone(), to: *map.get(&c.to)?, to_port: c.to_port.clone() })),
+        );
     }
-    for c in outer {
-        if let Some(b) = map.get(&c.to)
-            && g.node(c.from).is_ok()
-        {
-            let _ = g.connect(c.from, &c.from_port, *b, &c.to_port);
+    if !wires.is_empty() {
+        // Only the newly allocated targets receive wires. Validate a normal paste as one DAG.
+        let mut targets = std::collections::BTreeSet::new();
+        let distinct = wires.iter().all(|c| targets.insert((c.to, c.to_port.as_str())));
+        if distinct {
+            let start = g.connections.len();
+            g.connections.append(&mut wires);
+            if g.topo_order().len() != g.nodes.len() {
+                wires = g.connections.split_off(start);
+            }
+        }
+        // Imported clips with conflicting inputs or cycles retain the per-wire editing behavior.
+        for c in wires {
+            let _ = g.connect(c.from, &c.from_port, c.to, &c.to_port);
         }
     }
     Ok(map.into_values().collect())
@@ -140,15 +167,12 @@ fn paste(s: &mut Session, p: &J) -> Result<J> {
         None => s.clipboard.clone().ok_or_else(|| bad("edit.paste", "the clipboard is empty"))?,
     };
 
-    if clip.nodes.len() > 10_000 {
-        return Err(bad("edit.paste", "too many nodes"));
-    }
     let at = point(p, "at");
     let keep_inputs = !crate::commands::boolp(p, "withoutLinks").unwrap_or(false) && clip.source_graph.as_deref() == Some(s.graph()?.name.as_str());
-    let snap = crate::commands::boolp(p, "snapToGrid").unwrap_or(false);
+    let snap = s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
 
     s.edit("Paste", |s| {
-        let ids = insert_clip(s, &clip, at, [40.0, 40.0], if keep_inputs { &clip.inputs } else { &[] }, snap)?;
+        let ids = insert_clip(s, &clip, at, crate::graph_grid::duplicate_offset(40.0, snap), if keep_inputs { &clip.inputs } else { &[] }, snap)?;
         s.selection = ids.clone();
         Ok(json!({"ids": ids.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
@@ -158,9 +182,9 @@ fn duplicate(s: &mut Session, p: &J) -> Result<J> {
     let ids = ids_param(s, "edit.duplicate", p)?;
     let clip = clip_of(s, &ids)?;
     let keep = !matches!(p.get("withoutLinks"), Some(J::Bool(true)));
-    let snap = crate::commands::boolp(p, "snapToGrid").unwrap_or(false);
+    let snap = s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
     s.edit("Duplicate", |s| {
-        let new = insert_clip(s, &clip, None, [40.0, 40.0], if keep { &clip.inputs } else { &[] }, snap)?;
+        let new = insert_clip(s, &clip, None, crate::graph_grid::duplicate_offset(40.0, snap), if keep { &clip.inputs } else { &[] }, snap)?;
         s.selection = new.clone();
         Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
@@ -187,14 +211,39 @@ fn delete_annotation(session: &mut Session) -> Result<J> {
     })
 }
 
+pub(crate) fn delete_with_wires(session: &mut Session, command: &str, params: &J) -> Result<J> {
+    session.group("Delete selection", |session| {
+        // Validate the explicit links before node removal also removes their incident links.
+        let target = crate::SelectionTarget::resolve(session, params)?;
+        let has_nodes = if let Some(ids) = params.get("ids") {
+            let ids = ids.as_array().filter(|ids| ids.iter().all(J::is_u64)).ok_or_else(|| bad(command, "ids must be a list of node IDs"))?;
+            !ids.is_empty()
+        } else {
+            target.as_ref().is_none_or(crate::SelectionTarget::standalone) && (params.get("id").is_some() || !session.selection.is_empty())
+        };
+        let links = crate::wire_cmds::delete(session, params)?;
+        let mut result = if !has_nodes {
+            json!({"ids": [], "selected": 0, "deleted": 0})
+        } else if let Some(result) = crate::selection_commands::execute(session, command, params) {
+            result?
+        } else if command == "edit.deleteRelink" {
+            delete_relink(session, params)?
+        } else {
+            delete(session, params)?
+        };
+        result["deletedWires"] = links["deleted"].clone();
+        Ok(result)
+    })
+}
+
 fn delete(s: &mut Session, p: &J) -> Result<J> {
     if s.annotation_selection.is_some() && p.get("ids").is_none() {
         return delete_annotation(s);
     }
 
-    let ids = ids_param(s, "edit.delete", p)?;
+    let ids: HashSet<_> = ids_param(s, "edit.delete", p)?.into_iter().collect();
     s.edit("Delete", |s| {
-        s.graph_mut()?.remove_nodes(&ids);
+        s.graph_mut()?.retain_nodes(|id| !ids.contains(&id));
         s.selection.retain(|i| !ids.contains(i));
         if s.view2d.node.is_some_and(|n| ids.contains(&n)) {
             s.view2d.node = None;

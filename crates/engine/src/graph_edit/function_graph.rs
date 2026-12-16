@@ -29,17 +29,12 @@ impl EditableGraph for FunctionGraph {
         &mut self.output
     }
 
-    fn check_capacity(&self, additional: usize) -> Result<(), String> {
-        if self.nodes.len().saturating_add(additional) > 4096 {
-            return Err("function exceeds the 4096-node limit".into());
-        }
-        Ok(())
+    fn first_insert_id(&self) -> u32 {
+        self.next_id()
     }
 
-    fn insert(&mut self, mut node: FunctionNode) -> Result<u32, String> {
-        let id = self.next_id();
+    fn insert_with_id(&mut self, mut node: FunctionNode, id: u32) {
         node.id = id;
         self.nodes.push(node);
-        Ok(id)
     }
 }

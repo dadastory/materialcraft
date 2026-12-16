@@ -1,4 +1,3 @@
-use egui::Color32;
 use materialcraft_engine::View3d;
 use materialcraft_engine::geom::glam::Vec3;
 use materialcraft_engine::geom::view::PointLight;
@@ -6,6 +5,8 @@ use materialcraft_engine::geom::view::PointLight;
 use super::overlay_line::OverlayLine;
 use super::overlay_mark::OverlayMark;
 use super::sight::Sight;
+use crate::data_colors::ViewportInk;
+use craft_theme::Rgba;
 
 /// Half the side of the grid, in mesh units: two meters each way
 const GRID_REACH: f32 = 4.0;
@@ -13,8 +14,7 @@ const GRID_REACH: f32 = 4.0;
 const GRID_LINES: i32 = 20;
 /// Every this many lines one is drawn stronger: half a meter
 const GRID_MAJOR: i32 = 5;
-/// How opaque a grid line is in the middle of the grid, and how much of that is left at its edge
-const GRID_OPACITY: f32 = 96.0;
+/// How much of its opacity a grid line keeps at the edge of the grid
 const GRID_EDGE_SHARE: f32 = 0.2;
 /// The pieces a line is cut in to find where the mesh hides it
 const PIECES: usize = 32;
@@ -25,19 +25,36 @@ const TANGENT_LENGTH: f32 = 0.04;
 /// How much larger than the mesh the selection box is, so the bounding box shows inside it
 const SELECTION_MARGIN: f32 = 1.03;
 
-const AXIS_X: Color32 = Color32::from_rgb(0xe0, 0x52, 0x52);
-const AXIS_Y: Color32 = Color32::from_rgb(0x62, 0xc4, 0x62);
-const AXIS_Z: Color32 = Color32::from_rgb(0x52, 0x84, 0xea);
-const BOUNDS: Color32 = Color32::from_rgb(0x7f, 0xc8, 0xff);
-/// The lines of a vertex's tangent space
-const TANGENT: Color32 = AXIS_X;
-const BINORMAL: Color32 = AXIS_Z;
-const NORMAL: Color32 = AXIS_Y;
-const SELECTION: Color32 = Color32::from_rgb(0xff, 0x9a, 0x2e);
-const LIGHT: Color32 = Color32::WHITE;
+/// Which ink of the viewport a line or mark is drawn in; the theme resolves it when the overlay is painted, so a
+/// cached overlay holds no colour
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum OverlayInk {
+    AxisX,
+    AxisY,
+    AxisZ,
+    Bounds,
+    Selection,
+    Light,
+    Grid,
+}
 
-/// The colors of the world axes, X, Y and Z
-pub(super) const AXIS_COLORS: [Color32; 3] = [AXIS_X, AXIS_Y, AXIS_Z];
+impl OverlayInk {
+    /// The colour of this ink
+    pub fn of(self, ink: &ViewportInk) -> Rgba {
+        match self {
+            OverlayInk::AxisX => ink.axis_x,
+            OverlayInk::AxisY => ink.axis_y,
+            OverlayInk::AxisZ => ink.axis_z,
+            OverlayInk::Bounds => ink.bounds,
+            OverlayInk::Selection => ink.selection,
+            OverlayInk::Light => ink.light,
+            OverlayInk::Grid => ink.grid,
+        }
+    }
+}
+
+/// The inks of the world axes, X, Y and Z
+pub(super) const AXES: [OverlayInk; 3] = [OverlayInk::AxisX, OverlayInk::AxisY, OverlayInk::AxisZ];
 
 /// What the 3D view draws over its frame for one camera position: the parts of the grid, the
 /// bounding box, the light helpers and the tangent space the mesh does not hide
@@ -56,11 +73,11 @@ impl Overlay {
             overlay.grid(sight);
         }
         if view.bounding_box {
-            overlay.cuboid(sight, low, high, BOUNDS, true);
+            overlay.cuboid(sight, low, high, OverlayInk::Bounds, true);
         }
         if selected {
             let (center, half) = ((low + high) * 0.5, (high - low) * 0.5 * SELECTION_MARGIN);
-            overlay.cuboid(sight, center - half, center + half, SELECTION, false);
+            overlay.cuboid(sight, center - half, center + half, OverlayInk::Selection, false);
         }
         if view.light_helpers {
             for light in &view.lights {
@@ -74,7 +91,7 @@ impl Overlay {
     }
 
     /// The parts of the line from `from` to `to` that the camera sees
-    fn line(&mut self, sight: &Sight, from: Vec3, to: Vec3, color: Color32, width: f32) {
+    fn line(&mut self, sight: &Sight, from: Vec3, to: Vec3, color: OverlayInk, width: f32, share: f32) {
         let point = |piece: usize| from.lerp(to, piece as f32 / PIECES as f32);
         let mut start: Option<[f32; 2]> = None;
 
@@ -89,7 +106,7 @@ impl Overlay {
             let ends_here = !seen || piece + 1 == PIECES;
             let end = if seen { far } else { near };
             if let (true, Some(from), Some(to)) = (ends_here, start, end) {
-                self.lines.push(OverlayLine { from, to, color, width });
+                self.lines.push(OverlayLine { from, to, color, width, share });
                 start = None;
             }
         }
@@ -103,17 +120,17 @@ impl Overlay {
             let offset = index as f32 * step;
             let fade = 1.0 - (1.0 - GRID_EDGE_SHARE) * (index.abs() as f32 / GRID_LINES as f32);
             let strength = if index % GRID_MAJOR == 0 { 1.0 } else { 0.5 };
-            let faint = Color32::from_rgba_unmultiplied(0xa0, 0xa0, 0xa0, (GRID_OPACITY * fade * strength) as u8);
-            let (along_x, along_z, width) = if index == 0 { (AXIS_X, AXIS_Z, 1.5) } else { (faint, faint, 1.0) };
+            let (along_x, along_z, width, share) =
+                if index == 0 { (OverlayInk::AxisX, OverlayInk::AxisZ, 1.5, 1.0) } else { (OverlayInk::Grid, OverlayInk::Grid, 1.0, fade * strength) };
 
-            self.line(sight, Vec3::new(-GRID_REACH, 0.0, offset), Vec3::new(GRID_REACH, 0.0, offset), along_x, width);
-            self.line(sight, Vec3::new(offset, 0.0, -GRID_REACH), Vec3::new(offset, 0.0, GRID_REACH), along_z, width);
+            self.line(sight, Vec3::new(-GRID_REACH, 0.0, offset), Vec3::new(GRID_REACH, 0.0, offset), along_x, width, share);
+            self.line(sight, Vec3::new(offset, 0.0, -GRID_REACH), Vec3::new(offset, 0.0, GRID_REACH), along_z, width, share);
         }
-        self.line(sight, Vec3::new(0.0, -GRID_REACH, 0.0), Vec3::new(0.0, GRID_REACH, 0.0), AXIS_Y, 1.5);
+        self.line(sight, Vec3::new(0.0, -GRID_REACH, 0.0), Vec3::new(0.0, GRID_REACH, 0.0), OverlayInk::AxisY, 1.5, 1.0);
     }
 
     /// The twelve edges of a box, with a mark on each corner the camera sees when `corners` is set
-    fn cuboid(&mut self, sight: &Sight, low: Vec3, high: Vec3, color: Color32, corners: bool) {
+    fn cuboid(&mut self, sight: &Sight, low: Vec3, high: Vec3, color: OverlayInk, corners: bool) {
         let corner = |index: usize| {
             Vec3::new(if index & 1 == 0 { low.x } else { high.x }, if index & 2 == 0 { low.y } else { high.y }, if index & 4 == 0 { low.z } else { high.z })
         };
@@ -122,7 +139,7 @@ impl Overlay {
             // Each edge once: from a corner to the three that differ from it in one higher axis
             for axis in [1usize, 2, 4] {
                 if index & axis == 0 {
-                    self.line(sight, corner(index), corner(index | axis), color, 1.0);
+                    self.line(sight, corner(index), corner(index | axis), color, 1.0, 1.0);
                 }
             }
             if corners
@@ -139,9 +156,9 @@ impl Overlay {
         let Some(lit) = materialcraft_render::Light::of(light) else { return };
 
         let position = sight.scene.center + Vec3::from(lit.position) * sight.scene.radius;
-        self.line(sight, sight.scene.center, position, LIGHT, 1.0);
+        self.line(sight, sight.scene.center, position, OverlayInk::Light, 1.0, 1.0);
         if let Some(at) = sight.place(position) {
-            self.marks.push(OverlayMark { at, color: LIGHT, side: 9.0 });
+            self.marks.push(OverlayMark { at, color: OverlayInk::Light, side: 9.0 });
         }
     }
 
@@ -162,9 +179,9 @@ impl Overlay {
 
             let along = tangent.truncate();
             let across = normal.cross(along) * tangent.w;
-            for (direction, color) in [(along, TANGENT), (across, BINORMAL), (*normal, NORMAL)] {
+            for (direction, color) in [(along, OverlayInk::AxisX), (across, OverlayInk::AxisZ), (*normal, OverlayInk::AxisY)] {
                 if let Some(to) = sight.place(*position + direction * length) {
-                    self.lines.push(OverlayLine { from, to, color, width: 1.0 });
+                    self.lines.push(OverlayLine { from, to, color, width: 1.0, share: 1.0 });
                 }
             }
         }

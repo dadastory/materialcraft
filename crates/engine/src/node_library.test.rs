@@ -255,7 +255,7 @@ fn the_bundled_library_fills_the_tree_with_what_materialcraft_has() {
         assert_eq!(find(id).category, "Atomic nodes", "{id}");
     }
     assert_eq!(find("function:add").category, "Function nodes/Operator");
-    assert_eq!(find("pattern:paramset").category, "FxMap nodes");
+    assert_eq!(find("pattern:paramset").category, "FX-Map nodes");
     let pi = find("sbs://functions.sbs#Functions/Math/Pi");
     assert_eq!((pi.label.as_str(), pi.category.as_str()), ("Pi", "Functions/Constant"));
     assert_eq!(find("sbs://functions.sbs#Functions/Math/Equality_Float2").category, "Functions/Comparison");

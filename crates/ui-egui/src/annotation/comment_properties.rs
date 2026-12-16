@@ -1,9 +1,10 @@
+use super::frame_properties::text_row;
 use crate::{MaterialCraftApp, i18n::tr};
 use egui::Ui;
 use serde_json::json;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, id: u64) {
-    let Some(mut text) = app
+    let Some(text) = app
         .session
         .annotation_target
         .items(&app.session)
@@ -15,11 +16,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, id: u64) {
     };
 
     crate::properties::section(ui, "comment-parameters", tr("Parameters"), |ui| {
-        ui.label(tr("Description"));
-        let description = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(8).desired_width(f32::INFINITY));
-        crate::widgets::name(&description, egui::Role::TextInput, "Comment description");
-        if description.changed() {
-            app.run("graph.comment.edit", json!({"id": id, "text": text}));
-        }
+        let events = text_row(ui, tr("Description"), "Comment description", &text, 8, None);
+        let _ = crate::edit_commit::send(app, &events, "graph.comment.edit", |v| json!({"id": id, "text": v}));
     });
 }

@@ -1,6 +1,7 @@
-use super::{ATOMIC, box_filter};
+use super::{ATOMIC, box_filter, input_resize};
 use crate::{CookContext, CookResult, NodeDefinition, node};
-use craft_texture::Kind;
+use craft_texture::Image;
+use materialcraft_core::Value;
 
 pub(super) fn definition() -> NodeDefinition {
     node("blur", "Blur", ATOMIC)
@@ -13,10 +14,49 @@ pub(super) fn definition() -> NodeDefinition {
 }
 
 fn blur(context: &CookContext) -> CookResult {
-    let input = context.any_or(0, Kind::Gray, [0.0; 4]);
-    const BASE_RESOLUTION: f32 = 256.0;
-    let radius = context.f("intensity").max(0.0) * context.w.min(context.h) as f32 / BASE_RESOLUTION;
-    let tile = context.tiling_axes();
+    blur_with(context, &mut |_, _, _| Ok(None))
+}
 
-    Ok(vec![box_filter::axis(&box_filter::axis(&input, radius, true, tile[0]), radius, false, tile[1])])
+pub fn blur_with(context: &CookContext, dispatch: &mut super::BlurDispatch<'_>) -> CookResult {
+    let intensity = context.f("intensity");
+    let (input, source_format) = input_resize::blur_input(context, intensity);
+    let passes = resolved_passes(context);
+    let [reach_x, reach_y] = passes.map(|axis| axis.reach);
+    let tile = passes.map(|axis| axis.tile);
+    if let Some(image) = dispatch(&input, &passes, context.format)? {
+        return Ok(vec![image]);
+    }
+
+    let filter = |image: Image, reach, horizontal, source| {
+        if reach <= 0.0 {
+            image
+        } else if reach <= 2.0 {
+            let step = if horizontal { [1.0, 0.0] } else { [0.0, -1.0] };
+            box_filter::short_line(&image, reach, step, tile, source)
+        } else {
+            box_filter::axis(&image, reach, horizontal, if horizontal { tile[0] } else { tile[1] }, source, context.format)
+        }
+    };
+    let horizontal = filter(input, reach_x, true, source_format);
+    if reach_y == 0.0 {
+        return Ok(vec![horizontal]);
+    }
+    let stored = crate::output_precision::apply(horizontal, context.format);
+    Ok(vec![filter(stored, reach_y, false, context.format)])
+}
+
+pub(super) fn resolved_passes(context: &CookContext<'_>) -> [super::BlurAxis; 2] {
+    const BASE_RESOLUTION: f32 = 256.0;
+    let intensity = context.f("intensity");
+    let radius = intensity.max(0.0) * context.w.min(context.h) as f32 / BASE_RESOLUTION;
+    let pixel_size = match context.vars.get("$pixelsize") {
+        Some(Value::Float2(size)) => *size,
+        _ => [1.0; 2],
+    };
+    let [reach_x, reach_y] = pixel_size.map(|scale| {
+        let reach = radius * scale - 0.5;
+        if reach.is_finite() { reach.max(0.0) } else { 0.0 }
+    });
+    let tile = context.tiling_axes();
+    [super::BlurAxis { reach: reach_x, horizontal: true, tile: tile[0] }, super::BlurAxis { reach: reach_y, horizontal: false, tile: tile[1] }]
 }

@@ -27,6 +27,7 @@ fn render_command_writes_the_captured_rgba_after_the_view_changes() {
 
     let result = execute(&mut session, "view.3d.saveRender", &json!({"path": saved})).unwrap();
     assert_eq!((result["width"].as_u64(), result["height"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(result["format"].as_str(), Some("png"));
     assert!(session.finish_display_handoff().is_none());
     assert_eq!(Arc::strong_count(&pixels), 1, "the command retained a frame after writing it");
     let written = image::load_from_memory(&std::fs::read(&saved).unwrap()).unwrap().to_rgba8();
@@ -43,6 +44,57 @@ fn render_command_writes_the_captured_rgba_after_the_view_changes() {
     let error = execute(&mut session, "view.3d.saveRender", &json!({"path": invalid})).unwrap_err();
     assert!(error.to_string().contains("dimensions"), "{error}");
     assert!(!invalid.exists(), "an over-limit frame wrote a partial file");
+}
+
+#[test]
+fn render_command_writes_tga_and_openexr_by_extension() {
+    let mut session = new_session();
+    let pixels = Arc::new(vec![255, 0, 0, 255, 0, 128, 0, 128]);
+
+    let tga = path("frame.tga");
+    session.begin_display_handoff(DisplaySnapshot::render(2, 1, pixels.clone()));
+    let result = execute(&mut session, "view.3d.saveRender", &json!({"path": tga})).unwrap();
+    assert_eq!(result["format"].as_str(), Some("tga"));
+    assert!(session.finish_display_handoff().is_none());
+    let written = image::load_from_memory_with_format(&std::fs::read(&tga).unwrap(), image::ImageFormat::Tga).unwrap().to_rgba8();
+    assert_eq!((written.width(), written.height(), written.as_raw()), (2, 1, pixels.as_ref()), "TGA keeps the display bytes");
+    std::fs::remove_file(&tga).unwrap();
+
+    let exr = path("frame.exr");
+    session.begin_display_handoff(DisplaySnapshot::render(2, 1, pixels.clone()));
+    let result = execute(&mut session, "view.3d.saveRender", &json!({"path": exr})).unwrap();
+    assert_eq!(result["format"].as_str(), Some("exr"));
+    assert!(session.finish_display_handoff().is_none());
+    let written = image::load_from_memory_with_format(&std::fs::read(&exr).unwrap(), image::ImageFormat::OpenExr).unwrap().to_rgba32f();
+    assert_eq!((written.width(), written.height()), (2, 1));
+    let red = written.get_pixel(0, 0).0;
+    let green = written.get_pixel(1, 0).0;
+    let linear = |channel: u8| materialcraft_core::srgb_to_linear(f32::from(channel) / 255.0);
+    assert!((red[0] - 1.0).abs() < 1e-6 && red[1] == 0.0 && (red[3] - 1.0).abs() < 1e-6, "{red:?}");
+    assert!((green[1] - linear(128)).abs() < 1e-6 && (green[3] - 128.0 / 255.0).abs() < 1e-6, "{green:?}");
+    std::fs::remove_file(&exr).unwrap();
+}
+
+#[test]
+fn render_command_defaults_to_png_and_rejects_unknown_extensions() {
+    let mut session = new_session();
+    let pixels = Arc::new(vec![9, 8, 7, 255]);
+
+    let unnamed = path("frame-default");
+    session.begin_display_handoff(DisplaySnapshot::render(1, 1, pixels.clone()));
+    let result = execute(&mut session, "view.3d.saveRender", &json!({"path": unnamed})).unwrap();
+    assert_eq!(result["format"].as_str(), Some("png"), "a path without an extension stays PNG");
+    assert!(session.finish_display_handoff().is_none());
+    let written = image::load_from_memory(&std::fs::read(&unnamed).unwrap()).unwrap().to_rgba8();
+    assert_eq!(written.as_raw(), pixels.as_ref());
+    std::fs::remove_file(&unnamed).unwrap();
+
+    let unsupported = path("frame.jpg");
+    session.begin_display_handoff(DisplaySnapshot::render(1, 1, pixels));
+    let error = execute(&mut session, "view.3d.saveRender", &json!({"path": unsupported})).unwrap_err();
+    assert!(error.to_string().contains("unsupported render format"), "{error}");
+    assert!(!unsupported.exists(), "an unsupported extension wrote a file");
+    assert!(session.finish_display_handoff().is_none());
 }
 
 #[test]

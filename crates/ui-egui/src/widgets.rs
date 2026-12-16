@@ -24,23 +24,6 @@ pub fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeI
     slider_with_settings(ui, label, value, range, decimals, None, None)
 }
 
-/// Keep a short slider track while allowing the full supported numeric range
-pub(crate) fn slider_with_numeric_range(
-    ui: &mut Ui,
-    label: &str,
-    value: &mut f32,
-    track_range: std::ops::RangeInclusive<f32>,
-    numeric_range: std::ops::RangeInclusive<f32>,
-    decimals: usize,
-) -> Response {
-    slider_with_settings(ui, label, value, track_range, decimals, None, Some(numeric_range))
-}
-
-pub(crate) fn input_slider(ui: &mut Ui, label: &str, value: &mut f32, input: &materialcraft_engine::core::ExposedParameter, decimals: usize) -> Response {
-    let range = if input.clamp { input.min..=input.max } else { input.min.min(*value)..=input.max.max(*value) };
-    slider_with_settings(ui, label, value, range, decimals, Some(input), None)
-}
-
 fn slider_with_settings(
     ui: &mut Ui,
     label: &str,
@@ -182,6 +165,8 @@ pub fn elided(painter: &egui::Painter, text: impl Into<String>, size: f32, color
 /// focus draws an inset accent outline. `tooltip` is its accessible name and tooltip. A
 /// non-finite, non-positive or oversized (over 4096 points) size gives an inert zero-size response.
 pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, selected: bool, size: f32) -> Response {
+    // P3(shell-w12): removed upstream: `craft_ui::buttons::{ButtonVisuals, IconButton, IconButtonStyle}`; a plain
+    // painted well stands in until this file is deleted.
     let tk = Tokens::get(ui.ctx());
     let valid = size.is_finite() && size > 0.0 && size <= 4096.0;
     let (rect, response) = ui.allocate_exact_size(if valid { vec2(size, size) } else { egui::Vec2::ZERO }, if valid { Sense::click() } else { Sense::hover() });

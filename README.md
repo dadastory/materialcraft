@@ -144,7 +144,7 @@ cd materialcraft
 cargo run --release -p materialcraft                          # desktop app
 cargo run --release -p materialcraft -- package.sbs           # open an SBS package
 cargo run --release -p materialcraft -- --control 7878        # + JSON control channel
-cargo run --release -p materialcraft-cli -- mcp               # MCP server (stdio)
+cargo install --path apps/materialcraft-cli --locked         # materialcraft-cli, also the MCP server for agents
 cargo run --release -p materialcraft-cli -- new pbr surface.sbs --name Surface
 cargo run --release -p materialcraft-cli -- render surface.sbs surface.png --scene sphere --full --hq
 cargo run --release -p materialcraft-cli -- export surface.sbs textures --format png --depth 16
@@ -158,21 +158,49 @@ cargo xtask ci                                                # fmt, clippy, tes
 You need Rust 1.95 or newer. The app opens with an empty graph in a new package; **File ▸ New ▸ Graph...**
 starts from a PBR template or one of the sample materials.
 
-### Use it from Claude Code and other agents
+### Use it from AI agents (MCP)
 
-Register the MCP server with Claude Code, giving it the folders it may read and write:
-
-```sh
-claude mcp add materialcraft -- /path/to/materialcraft-cli mcp --read-root /work/materials --write-root /work/materials
-```
-
-To drive the running app instead, start it with `--control 7878` and bridge to it:
+Install the CLI (into `~/.cargo/bin`; check the path with `which materialcraft-cli`, or
+`where.exe materialcraft-cli` on Windows):
 
 ```sh
-claude mcp add materialcraft-app -- /path/to/materialcraft-cli mcp --bridge 7878
+cargo install --path apps/materialcraft-cli --locked
 ```
 
-The details are in [`docs/control-protocol.md`](docs/control-protocol.md).
+Then add it to your agent tool's MCP configuration; the tool starts the server itself over stdio.
+Use the absolute path of the installed binary (or of `target/release/materialcraft-cli` after
+`cargo build --release -p materialcraft-cli`). There are two setups:
+
+- **The open window:** in MaterialCraft, turn on **Edit ▸ Preferences ▸ AI Agents ▸ Let AI agents use this window**
+  (with the suite's AI-MCP flag, **ArtCraft Launcher ▸ Settings ▸ AI agents** instead), and register plain `mcp`. Agents then work in the window you have open, found by
+  itself (no port or token to configure), and open and save files only in the agent folders
+  (`Documents/ArtCraft/Agents/MaterialCraft` by default). While Let AI agents use this window is off, the
+  same entry works without a window; a session that started that way stays without a window until
+  your agent tool restarts the server, also after you turn the setting on.
+
+  ```json
+  { "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
+  ```
+
+- **Without a window:** `mcp --headless` with both roots, folders that already exist:
+
+  ```json
+  {
+    "mcpServers": {
+      "materialcraft": {
+        "command": "/path/to/materialcraft-cli",
+        "args": ["mcp", "--headless",
+                 "--automation-read-root", "/work/materials",
+                 "--automation-write-root", "/work/materials"]
+      }
+    }
+  }
+  ```
+
+  Agents then open files only below the read root and save only below the write root; without the
+  roots they get no file access.
+
+The details are in [`docs/control-protocol.md`](docs/control-protocol.md#setting-up-an-mcp-client).
 
 ## Status
 
@@ -215,7 +243,7 @@ are in [`AGENTS.md`](AGENTS.md). Every bundled asset is listed with its licence 
 | Build | File | Notes |
 |---|---|---|
 | App, universal (Apple silicon + Intel) | `materialcraft-<ver>-macos-universal.dmg` | Signed and notarized |
-| Command-line tool, universal | `materialcraft-cli-<ver>-macos-universal.zip` | Signed and notarized |
+| Command-line tool, universal | `materialcraft-cli-<ver>-macos-universal.zip` | Signed and notarized; the app also carries it as `MaterialCraft.app/Contents/MacOS/materialcraft-cli` |
 
 ### Linux
 
@@ -228,6 +256,8 @@ are in [`AGENTS.md`](AGENTS.md). Every bundled asset is listed with its licence 
 | Tarball | `materialcraft-<ver>-linux-x86_64.tar.gz` | `materialcraft-<ver>-linux-aarch64.tar.gz` | Unpack anywhere |
 
 ### FreeBSD
+
+Current prebuilt FreeBSD release packages require FreeBSD 15.1 or later. They are built using the shared FreeBSD 15.1-STABLE release target; older FreeBSD releases are not supported by these binaries.
 
 | Build | File |
 |---|---|
@@ -257,6 +287,18 @@ stand on its own.
 | <img src="https://raw.githubusercontent.com/storytold/effectcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.effectcraft.png" alt="" width="32" height="32"> | **EffectCraft** | Motion graphics and visual effects | [GitHub](https://github.com/storytold/effectcraft) | [Website](https://getartcraft.com/apps/effectcraft) |
 | <img src="https://raw.githubusercontent.com/storytold/designcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.designcraft.png" alt="" width="32" height="32"> | **DesignCraft** | Page layout and publishing | [GitHub](https://github.com/storytold/designcraft) | [Website](https://getartcraft.com/apps/designcraft) |
 | <img src="https://raw.githubusercontent.com/storytold/gridcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.gridcraft.png" alt="" width="32" height="32"> | **GridCraft** | Spreadsheets and data | [GitHub](https://github.com/storytold/gridcraft) | [Website](https://getartcraft.com/apps/gridcraft) |
+| <img src="https://raw.githubusercontent.com/storytold/anicraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.anicraft.png" alt="" width="32" height="32"> | **AniCraft** | 2D vector animation | [GitHub: AniCraft](https://github.com/storytold/anicraft) | [Website](https://getartcraft.com/apps/anicraft) |
+|  | **ArtCraft** | AI-assisted image and video creation | [GitHub: ArtCraft](https://github.com/storytold/artcraft) | [Website](https://getartcraft.com/) |
+| <img src="https://raw.githubusercontent.com/storytold/craft-launcher/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.artcraft-launcher.png" alt="" width="32" height="32"> | **ArtCraft Launcher** | Discover and install Craft apps | [GitHub: ArtCraft Launcher](https://github.com/storytold/craft-launcher) | [Releases](https://github.com/storytold/craft-launcher/releases) |
+| <img src="https://raw.githubusercontent.com/storytold/cadcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.cadcraft.png" alt="" width="32" height="32"> | **CADCraft** | Computer-aided design and drafting | [GitHub: CADCraft](https://github.com/storytold/cadcraft) | [Website](https://getartcraft.com/apps/cadcraft) |
+| <img src="https://raw.githubusercontent.com/storytold/craft-anything/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.craft-anything.png" alt="" width="32" height="32"> | **Craft Anything** | Inspect and build software | [GitHub: Craft Anything](https://github.com/storytold/craft-anything) | [Website](https://getartcraft.com/apps/craft-anything) |
+| <img src="https://raw.githubusercontent.com/storytold/deckcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.deckcraft.png" alt="" width="32" height="32"> | **DeckCraft** | Presentations and slide decks | [GitHub: DeckCraft](https://github.com/storytold/deckcraft) | [Website](https://getartcraft.com/apps/deckcraft) |
+| <img src="https://raw.githubusercontent.com/storytold/figcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.figcraft.png" alt="" width="32" height="32"> | **FigCraft** | Interface design and prototyping | [GitHub: FigCraft](https://github.com/storytold/figcraft) | [Website](https://getartcraft.com/apps/figcraft) |
+| <img src="https://raw.githubusercontent.com/storytold/fontcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.fontcraft.png" alt="" width="32" height="32"> | **FontCraft** | Browse, compare and manage fonts | [GitHub: FontCraft](https://github.com/storytold/fontcraft) |  |
+| <img src="https://raw.githubusercontent.com/storytold/loopcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.loopcraft.png" alt="" width="32" height="32"> | **LoopCraft** | Beats, patterns and songs | [GitHub: LoopCraft](https://github.com/storytold/loopcraft) |  |
+| <img src="https://raw.githubusercontent.com/storytold/soundcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.soundcraft.png" alt="" width="32" height="32"> | **SoundCraft** | Audio recording and editing | [GitHub: SoundCraft](https://github.com/storytold/soundcraft) | [Website](https://getartcraft.com/apps/soundcraft) |
+| <img src="https://raw.githubusercontent.com/storytold/stencilcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.stencilcraft.png" alt="" width="32" height="32"> | **StencilCraft** | Stencil design and cutting preparation | [GitHub: StencilCraft](https://github.com/storytold/stencilcraft) |  |
+| <img src="https://raw.githubusercontent.com/storytold/wordcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.wordcraft.png" alt="" width="32" height="32"> | **WordCraft** | Word processing and documents | [GitHub: WordCraft](https://github.com/storytold/wordcraft) | [Website](https://getartcraft.com/apps/wordcraft) |
 
 And [**ArtCraft**](https://getartcraft.com/) itself, our AI image and video studio for artists who want real control.
 

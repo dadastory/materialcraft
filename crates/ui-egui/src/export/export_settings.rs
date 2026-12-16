@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::MaterialExportSettings;
 
 /// The Export window's tabs
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportTab {
     /// The open graph's outputs as image files

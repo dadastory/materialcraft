@@ -15,6 +15,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use clap::CommandFactory;
+use materialcraft_automation::agents::{self, WhenAppClosed};
+use materialcraft_automation::live::LiveConfig;
 use materialcraft_automation::security::{client_token, server_token};
 use materialcraft_automation::{AuthorizedWorkspace, BridgeClient, Filesystem, Headless, MaterialCraftMcp, RenderOptions, rpc};
 use serde_json::{Value, json};
@@ -98,14 +100,20 @@ fn dispatch(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         Command::Cook(a) => cook(&a, out),
         Command::Export(a) => export(&a, out),
         Command::Render(a) => render(&a, out),
-        Command::Mcp(a) => mcp(&a),
+        Command::Mcp(a) => mcp(&a, err),
         Command::Serve(a) => serve(&a, err),
     }
 }
 
-/// A headless session on `input` (an .sbs package, or `sample`), with local file access
-fn open(input: &Path) -> Result<Headless, CliError> {
-    let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
+/// A headless session on `input` (an .sbs package, or `sample`), with local file access. A single
+/// command cooks on the CPU unless MATERIALCRAFT_COMPUTE asks for GPU filters; a batch keeps the
+/// engine's default, so its steps share one device.
+fn open(input: &Path, batch: bool) -> Result<Headless, CliError> {
+    let mut session = Headless::default_session();
+    if !batch {
+        session.cook_resources.gpu_filters = matches!(std::env::var("MATERIALCRAFT_COMPUTE").as_deref(), Ok("gpu" | "auto"));
+    }
+    let mut h = Headless::new(session, Filesystem::TrustedLocal);
     if input != Path::new("sample") {
         h.load(unicode(input)?)?;
     }
@@ -133,25 +141,25 @@ fn published(path: &Path) -> bool {
 }
 
 fn info(a: &InfoArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input)?;
+    let mut h = open(&a.input, false)?;
     let report = if published(&a.input) { h.command_run("material.info", Value::Null)? } else { h.inspect() };
     print(out, &report);
     Ok(())
 }
 
 fn commands(a: &CommandsArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    print(out, &open(Path::new("sample"))?.command_list(a.filter.as_deref()));
+    print(out, &open(Path::new("sample"), false)?.command_list(a.filter.as_deref()));
     Ok(())
 }
 
 fn nodes(a: &NodesArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(Path::new("sample"))?;
+    let mut h = open(Path::new("sample"), false)?;
     print(out, &h.command_run("library.list", json!({"filter": a.filter, "category": a.category}))?);
     Ok(())
 }
 
 fn run_command(a: &RunArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input)?;
+    let mut h = open(&a.input, false)?;
     print(out, &h.command_run(&a.id, a.params.clone().unwrap_or(Value::Null))?);
     if let Some(path) = &a.output {
         h.save(Some(unicode(path)?))?;
@@ -170,7 +178,7 @@ fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
             obj.get("save").and_then(Value::as_str),
         ),
     };
-    let mut h = open(Path::new(input))?;
+    let mut h = open(Path::new(input), true)?;
     let report = h.batch(&steps);
     print(out, &report);
     if !report["failed"].is_null() {
@@ -183,7 +191,7 @@ fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn new(a: &NewArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
+    let mut h = open(Path::new("sample"), false)?;
     h.command_run("file.newPackage", json!({"name": a.name.as_deref().unwrap_or("Untitled package")}))?;
     h.command_run("file.new", json!({"template": a.template, "size": a.size.unwrap_or(1024), "name": a.name}))?;
     h.command_run("graph.delete", json!({"graph": 0}))?;
@@ -192,7 +200,7 @@ fn new(a: &NewArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn publish(a: &PublishArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input)?;
+    let mut h = open(&a.input, false)?;
     print(out, &h.export_material(&json!({"path": unicode(&a.output)?, "graph": a.graph.value()}))?);
     Ok(())
 }
@@ -206,8 +214,12 @@ fn cook_parameters(graph: &GraphArgs, set: &[Assignment], inputs: &[Assignment],
 }
 
 fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input)?;
+    let mut h = open(&a.input, false)?;
     if published(&a.input) || a.size.is_some() || !a.inputs.is_empty() || a.preset.is_some() {
+        // `material.cook` cooks at its own size: `--full` would be ignored, so it is refused instead
+        if a.full {
+            return Err(CliError::FullNeedsGraph);
+        }
         print(out, &h.command_run("material.cook", cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref()))?);
     } else {
         select_graph(&mut h, &a.graph, &a.set)?;
@@ -217,7 +229,7 @@ fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn export(a: &ExportArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input)?;
+    let mut h = open(&a.input, false)?;
     let mut p = cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref());
     // clap's group makes one of DIR and --out required, and keeps them from being both.
     let Some(dir) = a.out.as_deref().or(a.dir.as_deref()) else { return Ok(()) };
@@ -235,7 +247,7 @@ fn export(a: &ExportArgs, out: &mut dyn Write) -> Result<(), CliError> {
 }
 
 fn render(a: &RenderArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input)?;
+    let mut h = open(&a.input, false)?;
     select_graph(&mut h, &a.graph, &a.set)?;
     let options = RenderOptions {
         view: a.view.map(|view| view.name().to_string()),
@@ -265,13 +277,47 @@ fn workspace(roots: &RootArgs) -> Result<Filesystem, CliError> {
     Ok(Filesystem::Workspace(AuthorizedWorkspace::new(roots.read_root.as_deref(), roots.write_root.as_deref())?))
 }
 
-fn mcp(a: &McpArgs) -> Result<(), CliError> {
+/// What `--bridge` says on stderr while it still works.
+const BRIDGE_DEPRECATED: &str = "materialcraft-cli: `mcp --bridge` is deprecated and goes away in the next release: turn on Edit > Preferences > AI Agents > Let AI agents use this window in MaterialCraft (with the suite's AI-MCP flag, ArtCraft Launcher > Settings > AI agents instead) and run plain `materialcraft-cli mcp`, which finds the open window by itself";
+
+/// `mcp`: `--bridge` (deprecated) drives an app started with `--control`. Otherwise plain `mcp`
+/// uses the open window where agents may reach it, which needs the app's settings folder to publish
+/// its connection in; `--headless`, or no settings folder, is a session without a window.
+fn mcp(a: &McpArgs, err: &mut dyn Write) -> Result<(), CliError> {
     let rt = tokio::runtime::Runtime::new().map_err(CliError::Serve)?;
-    let server = match a.bridge {
-        Some(port) => MaterialCraftMcp::bridge(BridgeClient::new(port, client_token(port, a.token.clone())?)),
-        None => MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(&a.roots)?)),
+    let server = if let Some(port) = a.bridge {
+        outln!(err, "{BRIDGE_DEPRECATED}");
+        MaterialCraftMcp::bridge(BridgeClient::new(port, client_token(port, a.token.clone())?))
+    } else {
+        let when_closed = a.when_closed.as_deref().and_then(WhenAppClosed::parse);
+        match (a.headless, agents::settings_dir()) {
+            (false, Some(dir)) => MaterialCraftMcp::live(live_config(a, dir, when_closed)?),
+            _ => {
+                if when_closed.is_some() {
+                    return Err(CliError::WhenClosedWithoutWindow);
+                }
+                if a.roots.read_root.is_none() || a.roots.write_root.is_none() {
+                    return Err(CliError::HeadlessRootsMissing);
+                }
+                MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(&a.roots)?))
+            }
+        }
     };
     rt.block_on(server.serve_stdio()).map_err(|e| CliError::Automation(materialcraft_automation::AutomationError::Other(e.to_string())))
+}
+
+/// Plain `mcp`: the app's settings folder (its connection file, token and agent settings), the
+/// closed-app override, the app beside this CLI to start, and the command's roots for a session
+/// without the window.
+fn live_config(a: &McpArgs, dir: std::path::PathBuf, when_closed: Option<WhenAppClosed>) -> Result<LiveConfig, CliError> {
+    // Roots that can't be opened stop the start, before the server answers anything
+    workspace(&a.roots)?;
+    let mut config = LiveConfig::new(dir);
+    config.when_closed = when_closed;
+    config.read_root = a.roots.read_root.clone();
+    config.write_root = a.roots.write_root.clone();
+    config.launch = std::env::current_exe().ok().and_then(|exe| agents::launcher(&exe));
+    Ok(config)
 }
 
 fn serve(a: &ServeArgs, err: &mut dyn Write) -> Result<(), CliError> {

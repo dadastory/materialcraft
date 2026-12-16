@@ -229,3 +229,80 @@ fn a_new_package_resolves_reserved_graph_names() {
         assert_eq!(session.open_packages().len(), if new_package { 2 } else { 1 });
     }
 }
+
+/// Guards autosave (review on #347): an edit made while a package is inactive changes the revision it has once active
+/// again, so a backup recorded for its old revision does not hide the edit.
+#[test]
+fn an_inactive_edit_advances_the_revision_seen_after_activation() {
+    let mut session = materialcraft_engine::new_session();
+    let first = session.document_id;
+    execute(&mut session, "file.newPackage", &json!({"name": "Second"})).unwrap();
+    let second = session.document_id;
+    execute(&mut session, "package.activate", &json!({"document": first})).unwrap();
+    // The revision a backup of the first package would hold.
+    let before = session.revision();
+    execute(&mut session, "package.activate", &json!({"document": second})).unwrap();
+    execute(&mut session, "graph.size", &json!({"document": first, "width": 32})).unwrap();
+    execute(&mut session, "package.activate", &json!({"document": first})).unwrap();
+    assert_ne!(session.revision(), before, "the inactive edit is a new revision");
+}
+
+#[test]
+fn bundled_graphs_keep_their_original_file_until_saved_elsewhere() {
+    // Model an installed copy without touching any shipped packages
+    let assets = std::env::current_exe().unwrap().with_file_name("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let bundled = tempfile::tempdir_in(assets).unwrap();
+    let original = bundled.path().join("source.sbs");
+    let bytes = file_cmds::save_bytes(&materialcraft_engine::new_session()).unwrap();
+    std::fs::write(&original, &bytes).unwrap();
+    let mut session = Session::new(Package::new("User"));
+    file_cmds::open_file(&mut session, original.to_str().unwrap()).unwrap();
+    execute(&mut session, "graph.rename", &json!({"name": "Edited"})).unwrap();
+    let history = session.history();
+    let path = session.path.clone();
+
+    let error = execute(&mut session, "file.save", &json!({})).unwrap_err();
+    assert!(error.to_string().contains("read-only"));
+    let reply = execute(&mut session, "file.saveAll", &json!({})).unwrap();
+    assert_eq!(reply["withoutFile"], json!([session.pkg.name]));
+    assert_eq!(reply["saved"], json!([]));
+    assert_eq!(session.path, path);
+    assert!(session.modified);
+    assert_eq!(session.history(), history);
+
+    // A user's own assets folder and a file with the same name are writable
+    let local = tempfile::tempdir().unwrap();
+    let folder = local.path().join("assets");
+    std::fs::create_dir(&folder).unwrap();
+    let copy = folder.join("source.sbs");
+    execute(&mut session, "file.saveAs", &json!({"path": copy})).unwrap();
+    assert!(!session.modified);
+    assert_eq!(session.path.as_deref(), copy.canonicalize().unwrap().to_str());
+
+    let mut reopened = materialcraft_engine::new_session();
+    file_cmds::open_file(&mut reopened, copy.to_str().unwrap()).unwrap();
+    assert_eq!(reopened.graph().unwrap().name, "Edited");
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
+}
+
+#[test]
+fn explicit_save_paths_cannot_replace_bundled_packages() {
+    let assets = std::env::current_exe().unwrap().with_file_name("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let bundled = tempfile::tempdir_in(assets).unwrap();
+    let path = bundled.path().join("source.mcraft");
+    let bytes = file_cmds::save_files_at(&materialcraft_engine::new_session(), "source.mcraft").unwrap().zip().unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut session = materialcraft_engine::new_session();
+    execute(&mut session, "graph.rename", &json!({"name": "Edited"})).unwrap();
+
+    for command in ["file.save", "file.saveAs", "file.saveCopyAs"] {
+        let error = execute(&mut session, command, &json!({"path": path})).unwrap_err();
+        assert!(error.to_string().contains("read-only"), "{command}: {error}");
+    }
+
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(session.path.is_none());
+    assert!(session.modified);
+}

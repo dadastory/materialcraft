@@ -11,9 +11,14 @@ fn binary() -> Command {
     command
 }
 
-/// A port nothing listens on, with no token file.
+/// A port nothing listens on, with no token file (a server on a port with one would replace it).
 fn free_port() -> String {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string()
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if !materialcraft_automation::security::token_file(port).exists() {
+            return port.to_string();
+        }
+    }
 }
 
 #[test]
@@ -37,8 +42,11 @@ fn serve_writes_nothing_but_json_lines_to_stdout() {
 fn serve_ends_quietly_and_mcp_reports_it_when_stdin_is_closed() {
     let output = binary().arg("serve").stdin(Stdio::null()).output().unwrap();
     assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(0), true, true));
-    // An MCP client must open with `initialize`; end of input before it is a failed start.
-    let output = binary().arg("mcp").stdin(Stdio::null()).output().unwrap();
+    // An MCP client must open with `initialize`; end of input before it is a failed start. A headless
+    // server needs both roots to start (AGENTS.md rule 18), so the test passes them.
+    let root = std::env::temp_dir();
+    let output =
+        binary().args(["mcp", "--automation-read-root"]).arg(&root).args(["--automation-write-root"]).arg(&root).stdin(Stdio::null()).output().unwrap();
     assert_eq!((output.status.code(), output.stdout.is_empty()), (Some(1), true));
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("error: MCP start: "), "{}", String::from_utf8_lossy(&output.stderr));
 }

@@ -99,3 +99,19 @@ fn failed_materialx_reexport_preserves_the_last_complete_material() {
         assert_eq!(std::fs::read(material.join(name)).unwrap(), bytes, "{name}");
     }
 }
+
+#[test]
+fn headless_mcp_requires_both_workspace_roots_at_startup() {
+    let temp = tempfile::tempdir().unwrap();
+    let cli = env!("CARGO_BIN_EXE_materialcraft-cli");
+    for root in [None, Some("--automation-read-root"), Some("--automation-write-root")] {
+        let mut child = std::process::Command::new(cli);
+        child.args(["mcp", "--headless"]);
+        if let Some(flag) = root {
+            child.arg(flag).arg(temp.path());
+        }
+        let output = child.output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("requires both"));
+    }
+}

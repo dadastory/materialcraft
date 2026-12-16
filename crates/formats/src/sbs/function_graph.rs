@@ -15,10 +15,6 @@ pub(super) fn read(element: XmlNode<'_, '_>) -> Result<FunctionGraph, String> {
     };
     let mut ids = BTreeSet::new();
     for element in child_element(element, "paramNodes").into_iter().flat_map(|nodes| children_named(nodes, "paramNode")) {
-        if graph.nodes.len() >= 4096 {
-            return Err("function exceeds the 4096-node limit".into());
-        }
-
         let id = child_value(element, "uid").and_then(|value| value.parse().ok()).ok_or("function node has no valid uid")?;
         if !ids.insert(id) {
             return Err(format!("duplicate function uid {id}"));
@@ -45,10 +41,6 @@ pub(super) fn read(element: XmlNode<'_, '_>) -> Result<FunctionGraph, String> {
             let index = if let Some(index) = names.iter().position(|name| name == port) {
                 index
             } else {
-                if names.len() >= 4096 {
-                    return Err("Function instance exceeds the 4096-input limit".into());
-                }
-
                 if let Some(instance) = &mut instance {
                     instance.inputs.push(materialcraft_core::GraphPort { identifier: port.into(), type_code: 0 });
                 } else {
@@ -110,10 +102,6 @@ fn native_default(op: &str) -> Option<Value> {
 }
 
 pub(super) fn write(graph: &FunctionGraph, writer: &mut SbsWriter) -> Result<String, String> {
-    if graph.nodes.len() > 4096 {
-        return Err("function exceeds the 4096-node limit".into());
-    }
-
     let types = function::node_types(graph)?;
     let identifiers: BTreeMap<_, _> = graph.nodes.iter().map(|node| (node.id, writer.next_uid())).collect();
     let mut output = String::from("<dynamicValue>");

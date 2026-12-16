@@ -2,10 +2,6 @@ use materialcraft_core::FunctionGraph;
 use std::collections::{BTreeMap, VecDeque};
 
 pub(super) fn reposition(function: &mut FunctionGraph) -> Result<(), String> {
-    if function.nodes.len() > 4096 {
-        return Err("function exceeds the 4096-node limit".into());
-    }
-
     let mut pending = BTreeMap::new();
     let mut successors = BTreeMap::<u32, Vec<u32>>::new();
     let mut columns = BTreeMap::<u32, usize>::new();

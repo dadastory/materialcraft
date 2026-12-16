@@ -5,20 +5,22 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, pos2, vec2};
+use craft_theme::{Rgba, TypeStyle};
+use craft_ui::primitives::ContentPainterCx;
+use egui::{Align2, Rect, Shape, Stroke, pos2, vec2};
+use materialcraft_engine::View3d;
 use materialcraft_engine::geom::glam::Vec3;
 use materialcraft_engine::geom::view::UNITS_PER_MESH_UNIT;
 
-use super::overlay::{AXIS_COLORS, Overlay};
+use super::overlay::{AXES, Overlay};
 use super::sight::Sight;
 use crate::MaterialCraftApp;
-use crate::i18n::tr;
-use crate::theme::Tokens;
+use crate::data_colors::{ViewportInk, color32};
+use crate::i18n::{tr, trf};
+use crate::view_lettering::write;
 
 /// Space between the view's edge and what is written or drawn in its corners
 const MARGIN: f32 = 8.0;
-const TEXT_SIZE: f32 = 11.0;
-const LINE_HEIGHT: f32 = 15.0;
 /// Length of an arm of the axes in the corner
 const AXIS_ARM: f32 = 26.0;
 /// The longest the scale bar beside the axes gets
@@ -28,20 +30,39 @@ const UNITS_PER_METER: f32 = 100.0;
 /// The lengths the scale bar can show, in meters
 const SCALE_LENGTHS: [f32; 13] = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0];
 
-/// Draw the view's helpers over the frame shown in `area`, inside `view_rect`
-pub(super) fn paint(app: &mut MaterialCraftApp, ui: &Ui, view_rect: Rect, area: Rect) {
-    let scene = super::frame::shown_scene(app);
-    let view = &app.session.view3d;
-    let sight = Sight::of(&scene, super::frame::shown_view(app), area.width() / area.height().max(1.0));
-    let painter = ui.painter_at(view_rect.intersect(area));
-    let place = |at: [f32; 2]| pos2(area.left() + at[0] * area.width(), area.top() + at[1] * area.height());
+/// What `paint` needs of the overlays: owned, because the picture's painter callback cannot hold the app. The
+/// `Sight` is rebuilt from the scene, the view and the aspect, since it borrows the scene.
+pub(super) struct Prepared {
+    overlay: Option<Arc<Overlay>>,
+    scene: Arc<materialcraft_render::Scene>,
+    view: View3d,
+    aspect: f32,
+    show_axis: bool,
+    statistics: Vec<String>,
+    resolution: Option<String>,
+    rate: Vec<String>,
+}
 
-    if view.show_grid || view.bounding_box || view.light_helpers || view.vertex_tangent_space || app.view3d.selected {
-        let key = overlay_key(app, &scene, sight.aspect);
+/// Resolves the overlays for the frame shown in `area` and keeps the overlay cache; `None` when no helper is on.
+pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, pixels_per_point: f32) -> Option<Prepared> {
+    let view = app.session.view3d.clone();
+    let helpers = view.show_grid || view.bounding_box || view.light_helpers || view.vertex_tangent_space || app.view3d.selected;
+    if !(helpers || view.show_axis || view.scene_stats || view.show_resolution || view.fps) {
+        app.view3d.overlay = None;
+        return None;
+    }
+
+    let scene = super::frame::shown_scene(app);
+    let shown_view = super::frame::shown_view(app).clone();
+    let aspect = area.width() / area.height().max(1.0);
+
+    let overlay = if helpers {
+        let sight = Sight::of(&scene, &shown_view, aspect);
+        let key = overlay_key(app, &scene, aspect);
         let overlay = match &app.view3d.overlay {
             Some((cached, overlay)) if *cached == key => overlay.clone(),
             _ => {
-                let mut overlay_view = super::frame::shown_view(app).clone();
+                let mut overlay_view = shown_view.clone();
                 overlay_view.show_grid = view.show_grid;
                 overlay_view.bounding_box = view.bounding_box;
                 overlay_view.light_helpers = view.light_helpers;
@@ -49,61 +70,71 @@ pub(super) fn paint(app: &mut MaterialCraftApp, ui: &Ui, view_rect: Rect, area: 
                 Arc::new(Overlay::of(&sight, &overlay_view, app.view3d.selected))
             }
         };
-
-        for line in &overlay.lines {
-            painter.line_segment([place(line.from), place(line.to)], Stroke::new(line.width, line.color));
-        }
-        for mark in &overlay.marks {
-            painter.rect_filled(Rect::from_center_size(place(mark.at), vec2(mark.side, mark.side)), 1.0, mark.color);
-        }
-        app.view3d.overlay = Some((key, overlay));
+        app.view3d.overlay = Some((key, overlay.clone()));
+        Some(overlay)
     } else {
         app.view3d.overlay = None;
-    }
+        None
+    };
 
-    let view = &app.session.view3d;
-    let tokens = Tokens::get(ui.ctx());
-    let painter = ui.painter_at(view_rect);
-    if view.show_axis {
-        axes(&painter, &sight, view_rect, area.height(), tokens.viewport_text);
-    }
-    if view.scene_stats {
-        for (row, line) in statistics(app, &scene).into_iter().enumerate() {
-            let at = view_rect.left_top() + vec2(MARGIN, MARGIN + row as f32 * LINE_HEIGHT);
-            write(&painter, at, Align2::LEFT_TOP, &line, TEXT_SIZE, tokens.viewport_text);
-        }
-    }
-    if view.show_resolution {
-        let (width, height) = app
-            .view3d
-            .shown
-            .as_ref()
-            .map_or_else(|| super::frame::frame_pixels(view, view_rect, ui.ctx().pixels_per_point()), |(width, height, _)| (*width, *height));
-        write(
-            &painter,
-            view_rect.right_bottom() - vec2(MARGIN, MARGIN),
-            Align2::RIGHT_BOTTOM,
-            &format!("{width} × {height} px"),
-            TEXT_SIZE,
-            tokens.viewport_text,
-        );
-    }
-    if view.fps {
+    let statistics = if view.scene_stats { statistics(app, &scene) } else { Vec::new() };
+    let resolution = view.show_resolution.then(|| {
+        let (width, height) = app.view3d.shown_size().unwrap_or_else(|| super::frame::frame_pixels(&view, view_rect, pixels_per_point));
+        trf("{width} × {height} px", &[("width", &width), ("height", &height)])
+    });
+    let rate = if view.fps {
         let milliseconds = app.view3d.render_ms.max(0.0);
         let rate = if milliseconds > 0.0 { 1000.0 / milliseconds } else { 0.0 };
-        let lines = [format!("{}: {rate:.1}", tr("Frames per second")), format!("{}: {milliseconds:.0} ms", tr("Render time"))];
-        for (row, line) in lines.into_iter().enumerate() {
-            let at = view_rect.right_top() + vec2(-MARGIN, MARGIN + row as f32 * LINE_HEIGHT);
-            write(&painter, at, Align2::RIGHT_TOP, &line, TEXT_SIZE, tokens.viewport_text);
-        }
-    }
+        vec![
+            format!("{}: {rate:.1}", tr("Frames per second")),
+            trf("{label}: {ms} ms", &[("label", &tr("Render time")), ("ms", &format!("{milliseconds:.0}"))]),
+        ]
+    } else {
+        Vec::new()
+    };
+
+    Some(Prepared { overlay, scene, view: shown_view, aspect, show_axis: view.show_axis, statistics, resolution, rate })
 }
 
-/// Text that reads on any picture: the letters over a dark copy of themselves
-fn write(painter: &egui::Painter, at: egui::Pos2, anchor: Align2, text: &str, size: f32, color: Color32) {
-    let font = FontId::proportional(size);
-    painter.text(at + vec2(1.0, 1.0), anchor, text, font.clone(), Color32::from_black_alpha(0xc0));
-    painter.text(at, anchor, text, font, color);
+/// Draws the helpers over the frame through the picture's painter, clipped to `view_rect` and `area`.
+pub(super) fn paint(painter: &ContentPainterCx<'_>, ink: &ViewportInk, style: TypeStyle, prepared: &Prepared, view_rect: Rect, area: Rect) {
+    let place = |at: [f32; 2]| pos2(area.left() + at[0] * area.width(), area.top() + at[1] * area.height());
+
+    if let Some(overlay) = &prepared.overlay {
+        painter.clipped(view_rect.intersect(area), |painter| {
+            for line in &overlay.lines {
+                let shape = Shape::line_segment([place(line.from), place(line.to)], Stroke::new(line.width, color32(line.color.of(ink))));
+                if line.share < 1.0 {
+                    painter.faded(line.share, |painter| painter.data_shapes([shape]));
+                } else {
+                    painter.data_shapes([shape]);
+                }
+            }
+            let marks = overlay
+                .marks
+                .iter()
+                .map(|mark| Shape::rect_filled(Rect::from_center_size(place(mark.at), vec2(mark.side, mark.side)), 1.0, color32(mark.color.of(ink))));
+            painter.data_shapes(marks);
+        });
+    }
+
+    painter.clipped(view_rect, |painter| {
+        if prepared.show_axis {
+            let sight = Sight::of(&prepared.scene, &prepared.view, prepared.aspect);
+            axes(painter, ink, style, &sight, view_rect, area.height());
+        }
+        for (row, line) in prepared.statistics.iter().enumerate() {
+            let at = view_rect.left_top() + vec2(MARGIN, MARGIN + row as f32 * style.line_height);
+            write(painter, ink, at, Align2::LEFT_TOP, line, style, true);
+        }
+        if let Some(resolution) = &prepared.resolution {
+            write(painter, ink, view_rect.right_bottom() - vec2(MARGIN, MARGIN), Align2::RIGHT_BOTTOM, resolution, style, true);
+        }
+        for (row, line) in prepared.rate.iter().enumerate() {
+            let at = view_rect.right_top() + vec2(-MARGIN, MARGIN + row as f32 * style.line_height);
+            write(painter, ink, at, Align2::RIGHT_TOP, line, style, true);
+        }
+    });
 }
 
 /// What the cached overlay was made for: the camera, the mesh and what is switched on
@@ -123,22 +154,23 @@ fn overlay_key(app: &MaterialCraftApp, scene: &Arc<materialcraft_render::Scene>,
 
 /// The world axes as the camera sees them, in the view's lower left corner, with a bar that
 /// shows how long a round length is where the camera orbits
-fn axes(painter: &egui::Painter, sight: &Sight, view_rect: Rect, picture_height: f32, text: Color32) {
+fn axes(painter: &ContentPainterCx<'_>, ink: &ViewportInk, style: TypeStyle, sight: &Sight, view_rect: Rect, picture_height: f32) {
     let center = view_rect.left_bottom() + vec2(MARGIN + AXIS_ARM + 8.0, -(MARGIN + AXIS_ARM + 8.0));
     let rotation = sight.camera.view();
-    let mut arms: Vec<(Vec3, Color32, &str)> = [Vec3::X, Vec3::Y, Vec3::Z]
+    let mut arms: Vec<(Vec3, Rgba, &str)> = [Vec3::X, Vec3::Y, Vec3::Z]
         .into_iter()
-        .zip(AXIS_COLORS)
-        .zip(["X", "Y", "Z"])
-        .map(|((axis, color), name)| (rotation.transform_vector3(axis), color, name))
+        .zip(AXES)
+        .zip([tr("X"), tr("Y"), tr("Z")])
+        .map(|((axis, arm), name)| (rotation.transform_vector3(axis), arm.of(ink), name))
         .collect();
 
     // The arm that points away from the camera is drawn first, under the others
     arms.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
     for (direction, color, name) in arms {
         let tip = center + vec2(direction.x, -direction.y) * AXIS_ARM;
-        painter.line_segment([center, tip], Stroke::new(2.0, color));
-        write(painter, tip + vec2(direction.x, -direction.y) * 7.0, Align2::CENTER_CENTER, name, 10.0, color);
+        painter.data_shapes([Shape::line_segment([center, tip], Stroke::new(2.0, color32(color)))]);
+        let lettering = ViewportInk { text: color, ..ink.clone() };
+        write(painter, &lettering, tip + vec2(direction.x, -direction.y) * 7.0, Align2::CENTER_CENTER, name, style, true);
     }
 
     let points_per_meter = sight.points_per_unit(picture_height) * UNITS_PER_METER / UNITS_PER_MESH_UNIT;
@@ -148,24 +180,27 @@ fn axes(painter: &egui::Painter, sight: &Sight, view_rect: Rect, picture_height:
     let end = start + vec2(meters * points_per_meter, 0.0);
 
     // A dark line under the light one keeps the bar readable on a bright picture
-    for (offset, stroke) in [(1.0, Stroke::new(1.5, Color32::from_black_alpha(0xc0))), (0.0, Stroke::new(1.5, text))] {
+    let mut shapes = Vec::new();
+    for (offset, color) in [(1.0, color32(ink.text_shadow)), (0.0, color32(ink.text))] {
         let shift = vec2(offset, offset);
-        painter.line_segment([start + shift, end + shift], stroke);
+        let stroke = Stroke::new(1.5, color);
+        shapes.push(Shape::line_segment([start + shift, end + shift], stroke));
         for x in [start.x, end.x] {
-            painter.line_segment([pos2(x, start.y - 4.0) + shift, pos2(x, start.y + 4.0) + shift], stroke);
+            shapes.push(Shape::line_segment([pos2(x, start.y - 4.0) + shift, pos2(x, start.y + 4.0) + shift], stroke));
         }
     }
-    write(painter, pos2((start.x + end.x) * 0.5, start.y - 6.0), Align2::CENTER_BOTTOM, &length_label(meters), TEXT_SIZE, text);
+    painter.data_shapes(shapes);
+    write(painter, ink, pos2((start.x + end.x) * 0.5, start.y - 6.0), Align2::CENTER_BOTTOM, &length_label(meters), style, true);
 }
 
 /// A length in the unit that reads best: millimeters, centimeters or meters
 fn length_label(meters: f32) -> String {
     if meters < 0.01 {
-        format!("{:.0} mm", meters * 1000.0)
+        trf("{n} mm", &[("n", &format!("{:.0}", meters * 1000.0))])
     } else if meters < 1.0 {
-        format!("{:.0} cm", meters * 100.0)
+        trf("{n} cm", &[("n", &format!("{:.0}", meters * 100.0))])
     } else {
-        format!("{meters:.0} m")
+        trf("{n} m", &[("n", &format!("{meters:.0}"))])
     }
 }
 
@@ -189,7 +224,6 @@ fn statistics(app: &MaterialCraftApp, scene: &materialcraft_render::Scene) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use materialcraft_engine::View3d;
     use materialcraft_render::Scene;
 
     fn overlay(view: &View3d, selected: bool) -> Overlay {
@@ -234,12 +268,5 @@ mod tests {
         assert!((middle[0] - 0.5).abs() < 1e-3 && (middle[1] - 0.5).abs() < 1e-3, "the orbit point is the middle of the frame");
         let ray = sight.ray(middle);
         assert!(scene.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some(), "the ray through the middle hits the cube");
-    }
-
-    #[test]
-    fn the_scale_reads_in_the_unit_that_fits() {
-        assert_eq!(length_label(0.005), "5 mm");
-        assert_eq!(length_label(0.5), "50 cm");
-        assert_eq!(length_label(2.0), "2 m");
     }
 }

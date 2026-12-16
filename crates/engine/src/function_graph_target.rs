@@ -2,7 +2,7 @@ use crate::{Result, Session, commands::bad};
 use materialcraft_core::{BaseParameter, FunctionGraph, NodeId, Value};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FunctionGraphTarget {
     #[default]

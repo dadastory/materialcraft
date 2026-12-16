@@ -1,23 +1,128 @@
-#[cfg(not(target_arch = "wasm32"))]
-use crate::user_dir;
-use crate::{ControlRequest, Toast, UiState, now_ms};
-use crate::{control, cook, docking, fonts, function, graph, i18n, menus, pattern, state, theme, thumbs, toolbar, view2d, view3d, web_files, windows};
+use crate::UiState;
+use crate::{
+    appearance, commands, control, control_hooks, cook, docking, function, graph, i18n, now_ms, pattern, thumbs, toolbar, view2d, view3d, web_files, windows,
+};
 use materialcraft_engine::Session;
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::sync::Arc;
+
+/// One message of the outbox: `step` posts each to the window's notice center and empties the outbox.
+pub struct Toast {
+    /// The message.
+    pub text: String,
+    /// Whether it reports an error.
+    pub error: bool,
+}
+
+/// How a window opens: the frame decision, where the settings live and the eframe-era file to import once.
+pub struct StartOptions {
+    /// Who draws the window frame; `None` when the app has no say (browser, tests).
+    pub frame: Option<craft_window::policy::Decision>,
+    /// Where the settings store lives.
+    pub settings: craft_settings::Location,
+    /// The old eframe storage file (or the browser's localStorage key), read once.
+    pub legacy_settings: Option<std::path::PathBuf>,
+}
+
+// `Location` has no `Default`, so the derive the contract names cannot compile: written by hand.
+impl Default for StartOptions {
+    fn default() -> Self {
+        StartOptions { frame: None, settings: craft_settings::Location::Auto, legacy_settings: None }
+    }
+}
+
+impl StartOptions {
+    /// The browser build's options: the settings live in localStorage under the `materialcraft/` key prefix, and
+    /// eframe's `"ui"` item is imported once. `Location::Auto` resolves to memory in a browser, which saves nothing.
+    pub fn browser() -> Self {
+        StartOptions {
+            settings: craft_settings::Location::Dir(std::path::PathBuf::from("materialcraft")),
+            legacy_settings: Some(std::path::PathBuf::from("ui")),
+            ..Default::default()
+        }
+    }
+}
 
 pub struct MaterialCraftApp {
     pub session: Session,
     pub ui: UiState,
-    pub control: Option<std::sync::mpsc::Receiver<ControlRequest>>,
+    /// The control port's requests, while the app was started with `--control`.
+    pub control: Option<craft_automation::ControlChannel>,
+    /// The control port's listening socket, held while the channel serves.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub control_listener: Option<craft_automation::server::Listening>,
+    /// Agents in the open window through the ArtCraft Launcher's switch (set by the host)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub agents: Option<crate::agents::Agents>,
+    /// An agent's request is running ([`crate::control`]); what it starts may not reach files
+    /// outside the agent folders ([`Self::agent_driven`])
+    pub(crate) agent_request: bool,
+    /// Input an agent queued (`ui.input` and the input methods) has not all run yet: the shortcuts
+    /// and clicks it makes may not reach files outside the agent folders either
+    #[doc(hidden)]
+    pub agent_input: bool,
+    /// The session the window holds while an agent's file tool runs on its own one
+    /// ([`crate::control::handle_agent`]), kept for the next such request
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) agent_spare: Option<Session>,
+    /// Messages waiting for `step` to post them as notices.
     pub toasts: Vec<Toast>,
+    /// Who draws the window frame.
+    pub(crate) frame: Option<craft_window::policy::Decision>,
+    /// The command states the runtime reads each frame.
+    pub(crate) command_states: craft_tracked::Tracked<craft_ui::runtime::commands::CommandStates>,
+    /// The app's commands.
+    pub(crate) catalog: craft_ui::runtime::commands::AppCatalog,
+    /// The user's shortcut changes over the catalog's defaults.
+    pub(crate) overrides: Arc<craft_keymap::Overrides>,
+    /// The menu bar the shell draws.
+    pub(crate) menu: craft_tracked::Tracked<craft_menu::MenuBar>,
+    pub(crate) menu_inputs: Option<commands::MenuInputs>,
+    /// The native menu bar (macOS).
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) native_menu: Option<craft_menu::NativeMenu>,
+    /// The drop under way arrived while input was blocked: its files are refused when they are delivered, which on the
+    /// web is after the browser has read them, by when the prompt may have closed.
+    drop_refused: bool,
+    /// The shared services, replaced as a whole on a language change.
+    pub(crate) host: Arc<craft_host::Host>,
+    /// The native file panels behind the Host's file service: they open on the main thread, once per pass.
+    #[cfg(not(target_arch = "wasm32"))]
+    file_panels: Option<craft_dialogs::service::FilePanels>,
+    /// The open Shortcuts list.
+    pub(crate) shortcuts: Option<crate::shortcuts_list::Editor>,
+    /// The window's notices.
+    pub(crate) notices: craft_ui::notices::NoticeCenter,
+    /// The settings document.
+    pub(crate) settings: craft_settings::SettingsStore<UiState>,
+    /// The commands fired since the last frame.
+    pub(crate) fired: Vec<craft_ui::runtime::commands::Fired>,
+    /// Requests the control hooks leave for panels.
+    pub(crate) hooks: control_hooks::Hooks,
+    /// The file picks in flight and what each does.
+    pub(crate) picks: std::collections::HashMap<craft_host::PickId, crate::native_dialogs::Then>,
+    /// A snapshot of the displayed GPU frame being copied or saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) render_export: Option<view3d::RenderExport>,
+    /// The export downloads waiting for the open pick to be answered, each with its bytes.
+    pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
+    /// The unsaved-changes prompt, while it is open.
+    pub(crate) unsaved: Option<crate::unsaved::Pending>,
+    /// Autosave of a modified package.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) autosave: crate::autosave::State,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) display_loss: crate::display_loss_recovery::DisplayLossRecovery,
     /// Background cooking of the open graph
     pub cooker: cook::Cooker,
     /// Node output thumbnails and library previews
     pub thumbs: thumbs::Thumbs,
-    pub(crate) template_previews: windows::TemplatePreviews,
+    pub(crate) library_rows: Option<Arc<crate::library::LibraryRows>>,
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
+    pub(crate) navigation_drag: Option<crate::canvas_navigation::Drag>,
+    pub(crate) pointer_press: crate::canvas_navigation::Press,
+    pub(crate) recorded_button: Option<egui::PointerButton>,
     pub view3d: view3d::View3dState,
     pub view2d: view2d::View2dState,
     /// Embedded graph editors in the main graph panel
@@ -25,14 +130,8 @@ pub struct MaterialCraftApp {
     pub function_editor: Option<function::FunctionEditor>,
     pub(crate) inspected_graph: Option<materialcraft_engine::GraphTarget>,
     pub(crate) inspected_folder: Option<(u64, String)>,
-    pub(crate) folder_property_draft: Option<crate::properties::FolderPropertyDraft>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
-    pub(crate) graph_property_draft: Option<crate::properties::GraphPropertyDraft>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
-    /// Synthetic input from the control channel, fed to egui on the next frames
-    pub input_queue: VecDeque<control::Scripted>,
-    /// Replies waiting for the next window capture (`ui.screenshot`)
-    pub pending_screenshots: Vec<std::sync::mpsc::Sender<Value>>,
     pub fps: f32,
     /// Smoothed CPU time spent building the UI per frame (ms)
     pub ui_ms: f32,
@@ -41,41 +140,24 @@ pub struct MaterialCraftApp {
     pub(crate) pending_load: Option<(String, Vec<u8>)>,
     pub(crate) quit_confirmed: bool,
     last_time: f64,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    next_autosave: f64,
-    #[cfg(not(target_arch = "wasm32"))]
-    autosave_workspace: u64,
-    #[cfg(not(target_arch = "wasm32"))]
-    autosave_worker: Option<std::thread::JoinHandle<()>>,
-    styled: Option<(theme::Brightness, theme::Accent)>,
     /// Release checks and the update prompt (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) updates_rt: crate::updates_ui::Runtime,
-    /// Native file dialogs (desktop only)
+    /// The material export jobs, queued through the host (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) dialogs: crate::native_dialogs::Dialogs,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) material_export_job: Option<std::sync::mpsc::Receiver<Result<Value, String>>>,
-    /// The held action waiting for the Save dialog the unsaved-changes prompt opened
-    pub(crate) awaiting_save: Option<crate::unsaved::Guarded>,
-    /// Keyboard shortcuts and their dispatch
-    pub(crate) keymap: craft_keymap::Keymap,
-    pub(crate) dispatcher: crate::shortcut_dispatch::Dispatcher,
-    /// The dock area's workspace and panel specs between passes
-    pub(crate) docks: docking::LiveDock,
-    /// The framework dialogs (the update dialogs), run once per pass after MaterialCraft's own UI
-    pub framework_dialogs: craft_ui::dialog::DialogHost,
-    /// Who MaterialCraft is to the framework's dialogs
-    pub(crate) framework_host: std::sync::Arc<craft_host::Host>,
+    pub(crate) material_export: crate::export::PublishJobs,
+    /// Whether a node's width and height are linked, per graph and node
+    pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
+    /// The name typed for a new preset
+    pub(crate) preset_name: String,
+    /// The unapplied Function JSON text, by the graph, node and parameter it was typed for
+    pub(crate) function_json: std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId, String), String>,
+    /// Attribute text typed and not committed yet
+    pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
+    /// The Levels editor's histograms, per cook result and output port
+    pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
     pub(crate) system_clipboard: Option<String>,
-    /// Fallback fonts for Arabic
-    pub fonts: fonts::UiFonts,
-    /// The icon font is installed (it takes effect on the frame after `set_fonts`)
-    fonts_ready: bool,
-    /// The frame that only installed the fonts: egui runs it again once they are loaded.
-    fonts_frame: Option<u64>,
-    ui_gesture_active: bool,
     /// The version this build names itself with: the Launcher's feed identity for a Nightly.
     pub build_version: String,
     /// The commit this build was made from, empty when the build could not tell.
@@ -87,82 +169,219 @@ pub struct MaterialCraftApp {
 }
 
 impl MaterialCraftApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, session: Session) -> MaterialCraftApp {
-        let ui = cc.storage.and_then(|s| eframe::get_value::<UiState>(s, "ui")).unwrap_or_default();
-        theme::install(&cc.egui_ctx);
-        let mut app = MaterialCraftApp::headless(session, ui);
-        i18n::set_language(&app.ui.prefs.language);
-        app.fonts_ready = true;
-        app.ui.windows.home = app.ui.prefs.show_home;
+    /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the
+    /// installed font stack.
+    pub fn install_runtime(ctx: &egui::Context, frame: Option<craft_window::policy::Decision>) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::SystemWindows), true)
+    }
+
+    /// Installs the same app runtime for an offscreen context, without polling the desktop pointer or physical
+    /// buttons. Synthetic pointer events are the sole input; otherwise a platform reporting its physical button
+    /// as up can make the lost-release recovery end a simulated drag before its next move.
+    pub fn install_headless_runtime(
+        ctx: &egui::Context,
+        frame: Option<craft_window::policy::Decision>,
+    ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::NoWindows), false)
+    }
+
+    fn install_runtime_with_system(
+        ctx: &egui::Context,
+        frame: Option<craft_window::policy::Decision>,
+        system: Arc<dyn craft_window::system::WindowSystem>,
+        links: bool,
+    ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
+        let fonts = appearance::ui_font_stack();
+        fonts.install(ctx);
+        Ok(fonts)
+    }
+
+    /// The runtime's install spec. With `links`, a native build opens the URLs a pass asks for (the Help menu, Home,
+    /// About) with the system's handler: eframe is built without its `links` feature, so nothing else opens them. A
+    /// headless install leaves them in the pass output, where a test reads them and no browser starts.
+    fn install_spec(frame: Option<craft_window::policy::Decision>, system: Arc<dyn craft_window::system::WindowSystem>, links: bool) -> craft_ui::InstallSpec {
+        let shell = craft_host::target::ShellInfo::default().backend(craft_host::target::Backend::from_env());
+        // Runtime defaults are the production wheel modifiers and eframe clipboard; repeats are set in root_env.
+        let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id());
+        if let Some(decision) = frame {
+            spec = spec.frame(decision);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if links {
+            spec = spec.open_links(craft_platform::open::open_external);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = links;
+        spec
+    }
+
+    /// The app in an eframe window: installs the runtime with `options.frame`, keeps the decision, and opens the
+    /// settings store at `options.settings`, importing `options.legacy_settings` once.
+    pub fn new(cc: &eframe::CreationContext<'_>, session: Session, options: StartOptions) -> MaterialCraftApp {
+        let installed = Self::install_runtime(&cc.egui_ctx, options.frame.clone());
+        let legacy = options.legacy_settings.into_iter().map(crate::settings::eframe_legacy).collect();
+        let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(options.settings).legacy(legacy));
+        log::info!("settings loaded from {:?}", report.source);
+
+        let mut app = Self::for_platform(session, settings.get().clone(), craft_ui::runtime::windows::os_of(&cc.egui_ctx));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(display) = &cc.wgpu_render_state {
+            let health = app.view3d.attach_gpu(display);
+            app.display_loss.watch(display, &cc.egui_ctx, health.clone());
+            if let Some(health) = health {
+                app.view2d.attach_gpu(display, health.clone());
+                let (device, queue, info) = (display.device.clone(), display.queue.clone(), display.adapter.get_info());
+                app.session
+                    .install_blur_factory(move || materialcraft_render::presentation_executor(device.clone(), queue.clone(), info.clone(), health.clone()));
+            }
+        }
+
+        app.settings = settings;
+        app.frame = options.frame;
+        app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
+        if let Err(error) = installed {
+            app.toast(crate::i18n::trf("The interface could not start completely: {error}", &[("error", &error)]), true);
+        }
+        crate::app_icons::register();
+
+        let host = Self::host_builder().jobs(craft_host::default_jobs());
+        #[cfg(not(target_arch = "wasm32"))]
+        let host = {
+            let ctx = cc.egui_ctx.clone();
+            let (files, panels) = craft_dialogs::service::FileService::new(craft_host::Wake::new(move || ctx.request_repaint()));
+            app.file_panels = Some(panels);
+            app.thumbs.enable_persistence(app.ui.prefs.library_cache);
+            host.files(Arc::new(files))
+        };
+
+        // The browser host uses the browser's own picker and downloads
+        #[cfg(target_arch = "wasm32")]
+        let host = {
+            let ctx = cc.egui_ctx.clone();
+            host.files(Arc::new(craft_platform::browser_files::BrowserFiles::new(move || ctx.request_repaint())))
+        };
+        app.host = Arc::new(host.build());
+
         #[cfg(not(target_arch = "wasm32"))]
         {
-            app.dialogs = crate::native_dialogs::attached(&cc.egui_ctx);
-            app.thumbs.enable_persistence(app.ui.prefs.library_cache);
+            let ctx = cc.egui_ctx.clone();
+            app.material_export = crate::export::PublishJobs::new(app.host.jobs_shared().clone(), craft_host::Wake::new(move || ctx.request_repaint()));
+        }
+
+        #[cfg(any(target_os = "macos", test))]
+        if cfg!(target_os = "macos") && cc.winit_window().is_some() {
+            let ctx = &cc.egui_ctx;
+            let name = crate::os_window::name_for(crate::os_window::identity());
+            let layout = crate::native_menu::layout(&app, ctx);
+            app.native_menu = menu_or_quit_fallback(craft_menu::mac::install(ctx, &layout.bar), || craft_menu::mac::install_app_menu(ctx, name));
         }
 
         app
     }
 
-    /// An app without eframe (offscreen snapshots and tests): fonts are installed on the first frame, which draws nothing
-    pub fn headless(session: Session, mut ui: UiState) -> MaterialCraftApp {
-        ui.windows = state::Windows::default();
+    pub(crate) fn viewport_gpu_available(&self) -> bool {
+        self.session.cook_resources.gpu_filters && self.view3d.gpu_available()
+    }
+
+    /// The Host's services every app shares: the app's identity and icon (the update dialogs show both) and the
+    /// translation catalog in the current language.
+    fn host_builder() -> craft_host::HostBuilder {
+        craft_host::Host::builder(craft_host::AppInfo { id: "materialcraft", name: "MaterialCraft", version: materialcraft_engine::VERSION })
+            .icon_png(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.materialcraft.png"))
+            .i18n(i18n::host_i18n())
+            .lang(i18n::lang())
+    }
+
+    /// An app without eframe (offscreen snapshots and tests): no runtime and no `Context`; jobs run inline and the
+    /// settings live in memory. A test installs the runtime on its own context with [`Self::install_headless_runtime`].
+    pub fn headless(session: Session, ui: UiState) -> MaterialCraftApp {
+        Self::for_platform(session, ui, craft_keymap::Platform::current())
+    }
+
+    pub(crate) fn for_platform(mut session: Session, mut ui: UiState, platform: craft_keymap::Platform) -> MaterialCraftApp {
+        session.install_blur_factory(materialcraft_render::blur_executor);
+        ui.windows = crate::state::Windows::default();
         ui.frame_all = true;
-        let next_autosave = ui.prefs.autosave_minutes as f64 * 60.0;
+        i18n::set_language(&ui.prefs.language);
+        let catalog = commands::catalog(platform, &session.library_entries(), session.library_generation());
+
         let mut app = MaterialCraftApp {
             session,
             ui,
             control: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            control_listener: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: None,
+            agent_request: false,
+            agent_input: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            agent_spare: None,
             toasts: Vec::new(),
+            frame: None,
+            command_states: Default::default(),
+            catalog,
+            overrides: Default::default(),
+            menu: Default::default(),
+            menu_inputs: None,
+            #[cfg(any(target_os = "macos", test))]
+            native_menu: None,
+            drop_refused: false,
+            host: Arc::new(Self::host_builder().jobs(Arc::new(craft_host::InlineJobs)).build()),
+            #[cfg(not(target_arch = "wasm32"))]
+            file_panels: None,
+            shortcuts: None,
+            notices: craft_ui::notices::NoticeCenter::new(),
+            settings: craft_settings::SettingsStore::open(craft_settings::Location::Memory).0,
+            fired: Vec::new(),
+            hooks: Default::default(),
+            picks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            render_export: None,
+            downloads: Default::default(),
+            unsaved: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            display_loss: Default::default(),
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
-            template_previews: windows::TemplatePreviews::default(),
+            library_rows: None,
             graph: graph::GraphView::default(),
+            navigation_drag: None,
+            pointer_press: Default::default(),
+            recorded_button: None,
             view3d: view3d::View3dState::default(),
             view2d: view2d::View2dState::default(),
             function_editor: None,
             inspected_graph: None,
             inspected_folder: None,
-            folder_property_draft: None,
-            graph_property_draft: None,
             expose_parameter_dialog: None,
             graph_parents: Vec::new(),
             pattern_editor: None,
-            input_queue: VecDeque::new(),
-            pending_screenshots: Vec::new(),
             fps: 0.0,
             ui_ms: 0.0,
             status: String::new(),
             pending_load: None,
             quit_confirmed: false,
             last_time: 0.0,
-            next_autosave,
-            #[cfg(not(target_arch = "wasm32"))]
-            autosave_workspace: std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), ()),
-            #[cfg(not(target_arch = "wasm32"))]
-            autosave_worker: None,
-            styled: None,
             #[cfg(not(target_arch = "wasm32"))]
             updates_rt: crate::updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
-            dialogs: crate::native_dialogs::unattached(),
-            #[cfg(not(target_arch = "wasm32"))]
-            material_export_job: None,
-            awaiting_save: None,
-            keymap: menus::keymap(craft_keymap::Platform::current()),
-            dispatcher: crate::shortcut_dispatch::Dispatcher::default(),
-            docks: docking::LiveDock::default(),
-            framework_dialogs: craft_ui::dialog::DialogHost::new(),
-            framework_host: crate::framework::host(),
+            material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
+            size_links: Default::default(),
+            preset_name: String::new(),
+            function_json: Default::default(),
+            pending_text: None,
+            levels_histograms: Default::default(),
             system_clipboard: None,
-            fonts: fonts::UiFonts::default(),
-            fonts_ready: false,
-            fonts_frame: None,
-            ui_gesture_active: false,
             build_version: materialcraft_engine::VERSION.to_owned(),
             build_commit: String::new(),
             at_exit: None,
         };
-        i18n::set_language(&app.ui.prefs.language);
+
+        commands::menu_bar(&mut app, crate::shell::modality::Modality::Free);
         app.apply_prefs();
 
         // A session that has not touched its 3D view starts from the saved default
@@ -171,48 +390,53 @@ impl MaterialCraftApp {
         {
             app.session.view3d = view.clone();
         }
+
         app
     }
 
     /// Push application preferences into the session
     pub fn apply_prefs(&mut self) {
+        self.ui.prefs.cook_resources.cache_mib = self.ui.prefs.cook_resources.cache_mib.min(materialcraft_engine::CookResources::MAX_CACHE_MIB);
+        let resources = self.ui.prefs.cook_resources;
+        if self.session.cook_resources != resources {
+            let _ = materialcraft_engine::execute(&mut self.session, "session.resources", &serde_json::json!(resources));
+        }
         self.ui.prefs.library_cache = self.ui.prefs.library_cache.sanitized();
-        let library_cache = self.ui.committed_prefs().library_cache.sanitized();
+        let library_cache = self.ui.prefs.library_cache;
         if self.session.library_cache_prefs != library_cache {
             let _ = materialcraft_engine::execute(&mut self.session, "library.cache.configure", &serde_json::json!(library_cache));
         }
-        self.thumbs.configure_cache(library_cache, self.session.library_cache_clear_epoch);
 
         self.ui.prefs.history = self.ui.prefs.history.sanitized();
-        let history = self.ui.committed_prefs().history.sanitized();
+        let history = self.ui.prefs.history;
         if self.session.history_prefs != history {
             let _ = materialcraft_engine::execute(&mut self.session, "session.history", &serde_json::json!(history));
         }
 
-        self.ui.recent.truncate(self.ui.committed_prefs().recent_limit.clamp(1, crate::state::Prefs::MAX_RECENT));
-        self.session.view_outputs_on_open = self.ui.committed_prefs().view_outputs_on_open;
+        self.ui.prefs.grid_size =
+            self.ui.prefs.grid_size.clamp(materialcraft_engine::graph_grid::MIN_GRID_SIZE, materialcraft_engine::graph_grid::MAX_GRID_SIZE);
+        if self.session.grid_size != self.ui.prefs.grid_size {
+            let _ = materialcraft_engine::execute(&mut self.session, "graph.grid.size", &serde_json::json!({"size": self.ui.prefs.grid_size}));
+        }
 
-        let camera = self.ui.committed_prefs().camera.sanitized();
+        self.ui.recent.truncate(self.ui.prefs.recent_limit.clamp(1, crate::state::Prefs::MAX_RECENT));
+        self.session.view_outputs_on_open = self.ui.prefs.view_outputs_on_open;
+
+        let camera = self.ui.prefs.camera.sanitized();
         if self.session.camera != camera {
             self.session.set_camera_prefs(camera);
         }
 
         // Bound saved camera values before applying them
-        let default_view = self.ui.committed_prefs().default_view3d.clone().map(|view| {
-            let mut view = view.sanitized();
-            view.target = self.session.camera.clamp_target(view.target);
-            view
-        });
-        if self.session.default_view3d != default_view {
-            self.session.default_view3d = default_view;
+        let mut view = self.ui.prefs.initial_view3d().sanitized();
+        view.target = self.session.camera.clamp_target(view.target);
+        if self.session.default_view3d.as_ref() != Some(&view) {
+            self.session.default_view3d = Some(view);
         }
 
-        let preview_size = match self.ui.committed_prefs().preview_size {
-            0 => None,
-            size => Some(size.clamp(64, 8192)),
-        };
-        if self.session.preview_size != preview_size {
-            let _ = materialcraft_engine::execute(&mut self.session, "view.previewSize", &serde_json::json!({"size": preview_size.unwrap_or(0)}));
+        // A new `Arc` rebuilds the runtime's keymap, so only a change replaces it.
+        if *self.overrides != self.ui.shortcut_overrides {
+            self.overrides = Arc::new(self.ui.shortcut_overrides.clone());
         }
     }
 
@@ -229,8 +453,26 @@ impl MaterialCraftApp {
         (result, output)
     }
 
+    /// Whether an agent drives the window now: its request runs, or input it queued is being fed
+    pub fn agent_driven(&self) -> bool {
+        self.agent_request || self.agent_input
+    }
+
     /// Run an engine command, reporting errors as toasts. Returns the result on success
     pub fn run(&mut self, id: &str, mut params: Value) -> Option<Value> {
+        // What an agent's clicks and shortcuts start may not read or write files outside the agent
+        // folders (File > Save to the package's own file, Open Recent, Send to TextureCraft): the same
+        // rule as for its command_run
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.agent_driven()
+            && let Err(error) = materialcraft_automation::workspace::authorize_command(id, &params)
+        {
+            self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
+            return None;
+        }
+        // Text held in a graph or folder field commits first, against the target it was typed for: a later command
+        // can delete, rename or save that target
+        crate::edit_commit::flush_pending_text(self);
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
             || id.starts_with("graph.comment.")
@@ -245,13 +487,6 @@ impl MaterialCraftApp {
                     parameters.entry(name).or_insert_with(|| value.clone());
                 }
             }
-        }
-
-        if id.starts_with("file.")
-            || id.starts_with("package.")
-            || matches!(id, "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste" | "edit.undo" | "edit.redo")
-        {
-            crate::properties::GraphPropertyDraft::commit(self);
         }
 
         if matches!(id, "edit.undo" | "edit.redo") {
@@ -330,35 +565,15 @@ impl MaterialCraftApp {
         }
     }
 
-    /// Commands commit explicit preferences even while the window presents a draft
+    /// Commands that change a preference write it to the preferences, which the settings store saves
     pub(crate) fn sync_preferences_after_command(&mut self, id: &str) {
         let prefs = &mut self.ui.prefs;
-        let applied = self.ui.preferences.applied.as_mut();
         match id {
-            "view.previewSize" => {
-                prefs.preview_size = self.session.preview_size.unwrap_or(0);
-                if let Some(applied) = applied {
-                    applied.preview_size = prefs.preview_size;
-                }
-            }
-            "view.3d.saveDefault" => {
-                prefs.default_view3d.clone_from(&self.session.default_view3d);
-                if let Some(applied) = applied {
-                    applied.default_view3d.clone_from(&prefs.default_view3d);
-                }
-            }
-            "library.cache.configure" => {
-                prefs.library_cache = self.session.library_cache_prefs;
-                if let Some(applied) = applied {
-                    applied.library_cache = prefs.library_cache;
-                }
-            }
-            "session.history" => {
-                prefs.history = self.session.history_prefs;
-                if let Some(applied) = applied {
-                    applied.history = prefs.history;
-                }
-            }
+            "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),
+            "library.cache.configure" => prefs.library_cache = self.session.library_cache_prefs,
+            "session.history" => prefs.history = self.session.history_prefs,
+            "session.resources" => prefs.cook_resources = self.session.cook_resources,
+            "graph.grid.size" => prefs.grid_size = self.session.grid_size,
             _ => {}
         }
     }
@@ -370,13 +585,12 @@ impl MaterialCraftApp {
         {
             self.graph.inspected_node = None;
             self.inspected_graph = None;
-            self.graph_property_draft = None;
             self.inspected_folder = None;
-            self.folder_property_draft = None;
             self.graph_parents.clear();
             self.pattern_editor = None;
             self.function_editor = None;
-            self.graph.selected_wires.clear();
+            self.graph.search = None;
+            self.graph.selected_wires = Default::default();
             self.graph.cancel_gesture();
         }
         self.reconcile_editors();
@@ -395,7 +609,6 @@ impl MaterialCraftApp {
             .is_some_and(|(document, path)| !self.session.package(*document).is_ok_and(|package| package.folder_paths().contains(path)))
         {
             self.inspected_folder = None;
-            self.folder_property_draft = None;
         }
         if self.inspected_graph.is_some_and(|target| target.get(&self.session).is_err()) {
             self.inspected_graph = None;
@@ -417,37 +630,7 @@ impl MaterialCraftApp {
 
     pub(crate) fn toast_only(&mut self, text: String, error: bool) {
         self.status = text.clone();
-        self.toasts.push(Toast { text, error, until: self.last_time + if error { 6.0 } else { 3.0 } });
-    }
-
-    /// Every `prefs.autosave_minutes`, write a modified package to the autosave folder
-    #[cfg(not(target_arch = "wasm32"))]
-    fn autosave(&mut self, now: f64) {
-        let preferences = self.ui.committed_prefs();
-        let period = f64::from(preferences.autosave_minutes) * 60.0;
-        if period <= 0.0 || !self.session.modified {
-            self.next_autosave = now + period;
-            return;
-        }
-
-        // A slow disk must not accumulate multiple package snapshots
-        if now < self.next_autosave || self.autosave_worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
-            return;
-        }
-
-        self.next_autosave = now + period;
-        let folder = crate::autosave_versions::folder(&user_dir("autosave"), self.session.path.as_deref(), self.autosave_workspace, self.session.document_id);
-        let package = self.session.pkg.clone();
-        let keep = preferences.autosave_versions.clamp(1, crate::state::Prefs::MAX_AUTOSAVE_VERSIONS);
-        let worker =
-            std::thread::Builder::new().name("materialcraft-autosave".into()).spawn(move || match crate::autosave_versions::save(&folder, &package, keep) {
-                Ok(()) => log::info!("Saved a recovery copy"),
-                Err(error) => log::warn!("Could not save a recovery copy ({:?})", error.kind()),
-            });
-        match worker {
-            Ok(worker) => self.autosave_worker = Some(worker),
-            Err(error) => log::warn!("Could not start autosave ({:?})", error.kind()),
-        }
+        self.toasts.push(Toast { text, error });
     }
 }
 
@@ -456,164 +639,282 @@ impl eframe::App for MaterialCraftApp {
         std::time::Duration::from_secs(if cfg!(target_arch = "wasm32") { 5 } else { 30 })
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if let Some(applied) = self.ui.preferences.applied.as_mut() {
-            std::mem::swap(applied, &mut self.ui.prefs);
+    /// eframe's periodic and final save: the settings document takes the app's `UiState`. The window geometry stays
+    /// eframe's own.
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        if self.settings.get() != &self.ui {
+            self.settings.update(|saved| saved.clone_from(&self.ui));
         }
-        eframe::set_value(storage, "ui", &self.ui);
-        if let Some(applied) = self.ui.preferences.applied.as_mut() {
-            std::mem::swap(applied, &mut self.ui.prefs);
+        if let Err(error) = self.settings.flush() {
+            log::warn!("could not save the settings: {error}");
         }
     }
 
     /// The one exit path macOS has: its quit ends the process before `run_native` returns.
     fn on_exit(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recover_display_loss();
+
         if let Some(at_exit) = self.at_exit.take() {
             at_exit();
         }
     }
 
+    /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
+    /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        control::feed_input(self, raw);
-        self.before_input(ctx);
+        // eframe checks for a close event before painting and while the window is occluded
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recover_display_loss() {
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+            return;
+        }
+
+        crate::preferences::record(self, ctx, raw);
+        crate::explorer::route_row_keys(self, ctx, raw);
+        crate::canvas_navigation::route(self, ctx, raw);
+        crate::menus::release_submenu_hover(ctx, raw);
+        craft_ui::shell::embed::before_input(ctx, |output| {
+            self.fired.extend(output.fired);
+            let mut states = std::mem::take(&mut self.command_states);
+            commands::states(self, ctx, &mut states);
+            self.command_states = states;
+            let mut input = craft_ui::runtime::frame::FrameInput::new(appearance::root_env(&self.ui.prefs));
+            input.commands =
+                craft_ui::runtime::commands::CommandInput::new().states(&self.command_states).overrides(self.overrides.clone()).catalog(self.catalog.clone());
+            input.host = Some(self.host.clone());
+            input
+        });
+        // Give the runtime AppKit's key equivalents before egui takes the frame's input.
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(native) = &mut self.native_menu {
+            native.poll(ctx);
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recover_display_loss() {
+            return;
+        }
+
         self.step(ctx);
-        self.close_path(ctx);
+        craft_ui::shell::embed::logic(ctx, || crate::unsaved::close_requested(self));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         #[cfg(not(target_arch = "wasm32"))]
-        crate::framework::before_ui(ui.ctx(), &*frame);
+        if self.recover_display_loss() {
+            return;
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         self.draw(ui);
         #[cfg(not(target_arch = "wasm32"))]
-        self.dialogs.show_pending(Some(&*frame));
+        if let Some(panels) = &mut self.file_panels {
+            craft_ui::shell::WindowDialogs::of(ui.ctx(), &craft_ui::runtime::env::WindowKey::main()).with(|dialogs| panels.pump_with(dialogs, Some(&*frame)));
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = frame;
     }
 }
 
 impl MaterialCraftApp {
-    /// Per-frame logic before drawing: styles, the control channel, cooking, shortcuts
+    /// Per-frame logic before drawing, once per frame (eframe's `logic`, never a second pass): the control channel,
+    /// picks and jobs, cooking, autosave, the fired commands, the clipboard and the notices.
     pub fn step(&mut self, ctx: &egui::Context) {
-        if !self.fonts_ready {
-            theme::install(ctx);
-            ctx.request_repaint();
-            return;
-        }
-        if self.reruns_fonts_frame(ctx) {
-            ctx.request_repaint();
-            return;
+        self.pointer_press.restore_modifiers(ctx);
+        i18n::set_language(&self.ui.prefs.language);
+        let lang = i18n::lang();
+        if self.host.lang() != lang {
+            self.host = Arc::new(self.host.with_lang(lang));
         }
 
-        i18n::set_language(&self.ui.prefs.language);
-        self.fonts.update(ctx, &self.ui.prefs.language, self.ui.windows.preferences);
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;
         if dt > 0.0 {
             self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
         }
         self.last_time = now;
-        let style = (self.ui.prefs.brightness, self.ui.prefs.accent);
-        if self.styled != Some(style) {
-            theme::apply(ctx, style.0, style.1);
-            self.styled = Some(style);
-        }
 
-        let scale = self.ui.prefs.ui_scale.clamp(0.5, 3.0);
-        if (ctx.zoom_factor() - scale).abs() > 1e-3 && !ctx.input(|input| input.pointer.any_down()) {
-            ctx.set_zoom_factor(scale);
-        }
-
-        if ctx.input(|input| input.pointer.any_pressed()) {
-            self.session.finish_edit();
-        }
-
-        crate::unsaved::finish_quit(self, ctx);
         control::poll(self, ctx);
-        web_files::poll(self);
-        #[cfg(not(target_arch = "wasm32"))]
+        control_hooks::step(self, ctx);
         crate::native_dialogs::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
-        crate::export::poll(self, ctx);
-        if !crate::shell::modality::Modality::capture(self, ctx).is_blocked() {
-            for f in ctx.input(|i| i.raw.dropped_files.clone()) {
-                web_files::dropped(self, ctx, &f);
+        {
+            view3d::poll_render(self, ctx);
+            crate::export::poll(self);
+            if self.material_export.waiting() {
+                ctx.request_repaint_after(crate::export::RETRY_AFTER);
+            }
+            if self.material_export.quit_after_export && !self.material_export.busy() {
+                self.material_export.quit_after_export = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
 
-        self.apply_prefs();
+        crate::edit_commit::step_pending_text(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.viewport_gpu_available() {
+            self.view3d.release_gpu();
+        }
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
-        self.autosave(now);
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::updates_ui::tick(self, ctx);
+        {
+            let now = std::time::Instant::now();
+            crate::autosave::tick(self, now);
+            if let Some(due) = self.autosave.deadline(now) {
+                ctx.request_repaint_after(due.saturating_duration_since(now));
+            }
+            crate::updates_ui::tick(self, ctx);
+        }
+
+        self.thumbs.configure_cache(ctx, self.ui.prefs.library_cache, self.session.library_cache_clear_epoch);
+        let busy = self.cooker.busy() || (self.session.dirty && !self.cooker.suspended);
+        if let Some(error) = self.thumbs.frame(ctx, busy) {
+            self.toast(error, true);
+        }
+
+        // Rebuild the command catalog when the installed library changes
+        if self.catalog.generation() != self.session.library_generation() {
+            self.catalog = commands::catalog(craft_ui::runtime::windows::os_of(ctx), &self.session.library_entries(), self.session.library_generation());
+        }
+
+        let fired = std::mem::take(&mut self.fired);
+        commands::run_fired(self, ctx, &fired);
+
+        // Keep injected input scoped until its deferred commands have run
+        if self.agent_input && craft_ui::runtime::windows::WindowHost::of(ctx).injected_idle() {
+            self.agent_input = false;
+        }
+
+        #[cfg(any(target_os = "macos", test))]
+        crate::native_menu::clicks(self, ctx);
+        let modality = crate::shell::modality::Modality::capture(self, ctx);
+        commands::menu_bar(self, modality);
+
         self.reconcile_editors();
-        menus::shortcuts(self, ctx);
         self.publish_clipboard(ctx);
-        self.toasts.retain(|t| t.until > now);
-        if !self.input_queue.is_empty() {
-            ctx.request_repaint();
+        for toast in std::mem::take(&mut self.toasts) {
+            let tone = if toast.error { craft_theme::variant::Tone::Bad } else { craft_theme::variant::Tone::Neutral };
+            self.notices.post(ctx, &craft_ui::notices::PostedNotice::new(toast.text).tone(tone), &[]);
+        }
+
+        // The close guard in embed::logic allows the confirmed quit
+        if self.quit_confirmed && !ctx.input(|input| input.viewport().close_requested()) {
+            craft_ui::runtime::windows::WindowHost::of(ctx).act(egui::ViewportId::ROOT, craft_ui::runtime::windows::WindowAction::Close);
         }
     }
 
-    /// Hand what Copy or Cut put on the clipboard to the system clipboard
+    /// Hand what Copy or Cut put on the clipboard to the system clipboard. Runs in `step` only: a measuring pass
+    /// writes nothing, so an offer from a pass could be lost.
     fn publish_clipboard(&mut self, ctx: &egui::Context) {
         if let Some(text) = self.system_clipboard.take() {
-            ctx.copy_text(text);
+            let item = craft_ui::runtime::commands::ClipItem::Text(text.into());
+            if let Err(error) = craft_ui::runtime::commands::ClipboardHandle::of(ctx).offer(&[item]) {
+                log::warn!("could not copy to the system clipboard: {error:?}");
+            }
         }
     }
 
-    /// Whether this pass is egui's rerun of the frame that only installed the fonts
-    fn reruns_fonts_frame(&mut self, ctx: &egui::Context) -> bool {
-        self.fonts_frame = self.fonts_frame.filter(|frame| *frame == ctx.cumulative_frame_nr());
-        self.fonts_frame.is_some()
-    }
-
-    /// Draw the whole window into `ui`
+    /// Draw the whole window into `ui`, once per pass: the title bar with the menus, the toolbar, the dock, the status
+    /// bar and the app's windows, under the drop veil. Files dropped in this pass are opened in this pass.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         crate::annotation::activate(self, crate::annotation::target(self));
-        let ctx = ui.ctx().clone();
-        if !self.fonts_ready {
-            self.fonts_ready = true;
-            self.fonts_frame = Some(ctx.cumulative_frame_nr());
-            return;
-        }
-        if self.reruns_fonts_frame(&ctx) {
-            return;
-        }
-
         let t0 = now_ms();
-
-        // Tab can focus a menu or toolbar button while drawing; preserve keyboard ownership
-        self.graph.keyboard_was_focused = crate::framework::widget_has_keyboard(&ctx);
-        menus::menu_bar(self, ui);
-        if self.ui.prefs.show_toolbar {
-            toolbar::main_toolbar(self, ui);
+        let show_toolbar = self.ui.prefs.show_toolbar;
+        let system_frame = matches!(craft_ui::runtime::windows::WindowHost::of(ui.ctx()).frame(), craft_ui::shell::Frame::Native);
+        #[cfg(any(target_os = "macos", test))]
+        let in_window = self.native_menu.is_none();
+        #[cfg(not(any(target_os = "macos", test)))]
+        let in_window = true;
+        // A drop is judged when it arrives: egui reports it in this pass only, its files can come passes later.
+        if ui.ctx().input(|i| !i.raw.dropped_files.is_empty()) {
+            self.drop_refused = crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked();
         }
-        toolbar::status_bar(self, ui);
-        self.ui.explorer.hovered = false;
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::Tokens::get(&ctx).chrome)).show(ui, |ui| docking::show(self, ui));
-        windows::show(self, &ctx);
-        self.framework_dialogs.run(ui);
-        crate::framework::release_keyboard(&ctx);
-        #[cfg(not(target_arch = "wasm32"))]
-        if crate::window_controls::app_draws_frame(&ctx) {
-            crate::window_controls::resize_zones(ui);
+        let veil = craft_ui::popover::DropVeil::new(i18n::tr("Drop files to open")).show_with_files(ui, |ui, _| {
+            craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
+                // The bars read session state that has no version of its own, so they run every pass.
+                .title_bar_if(
+                    !system_frame || in_window,
+                    |app: &MaterialCraftApp| Some(app.menu.revision().count),
+                    |ui, _, app| {
+                        title_bar(ui, system_frame, in_window.then_some(&app.menu));
+                    },
+                )
+                .options_bar(show_toolbar, |_: &MaterialCraftApp| Some(0), |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
+                .status(true, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
+                .body(|ui, _, app: &mut MaterialCraftApp| docking::show(app, ui))
+                .show(ui, &mut *self);
+            windows::show(self, ui);
+        });
+        #[cfg(any(target_os = "macos", test))]
+        crate::native_menu::sync(self, ui.ctx());
+        if let Some(files) = veil.output.dropped
+            && !std::mem::take(&mut self.drop_refused)
+            && !crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked()
+        {
+            web_files::dropped(self, &files);
         }
-
-        let gesture_active = ctx.input(|input| input.pointer.any_down()) || crate::framework::widget_has_keyboard(&ctx);
-        if !gesture_active && (self.ui_gesture_active || ctx.input(|input| input.pointer.any_released())) {
-            self.session.finish_edit();
-        }
-        self.ui_gesture_active = gesture_active;
-        self.publish_clipboard(&ctx);
-        crate::toast::show(self, &ctx);
-        control::request_screenshots(self, &ctx);
+        self.thumbs.finish_node_frame(ui.ctx());
+        control::ui_pass(self, ui.ctx());
+        control_hooks::after_draw(self);
+        crate::edit_commit::pending_text_drawn(self, ui.ctx());
         let dt = (now_ms() - t0) as f32;
         self.ui_ms = if self.ui_ms == 0.0 { dt } else { self.ui_ms * 0.9 + dt * 0.1 };
     }
+}
+
+/// The app icon the title bar's mark shows (the window and update dialogs use the same file).
+const ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.materialcraft.png");
+
+/// The icon's pixels; one transparent pixel if it can't be decoded, which a test rules out.
+fn icon_image() -> egui::ColorImage {
+    match image::load_from_memory(ICON_PNG) {
+        Ok(icon) => {
+            let icon = icon.to_rgba8();
+            egui::ColorImage::from_rgba_unmultiplied([icon.width() as usize, icon.height() as usize], icon.as_raw())
+        }
+        Err(_) => egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT),
+    }
+}
+
+/// The title bar, as the suite's other apps draw it: the app icon and the menus at its start, the app's name in the
+/// middle, the window buttons at the end where the app draws the frame. Under the system's frame the OS shows the
+/// icon and the title, so the bar shows the menus alone. Its Close asks the root window to close, so the
+/// unsaved-changes check runs as for the OS close button.
+fn title_bar(ui: &mut egui::Ui, system_frame: bool, menu: Option<&craft_tracked::Tracked<craft_menu::MenuBar>>) {
+    use craft_ui::contract::Show as _;
+    let name = crate::os_window::name_for(crate::os_window::identity());
+    let output = craft_ui::shell::TitleBar::new().show_titled(
+        ui,
+        craft_ui::shell::Title::new(name),
+        |ui, _| {
+            if !system_frame {
+                let _ = craft_ui::display::Picture::new(name, 0, &icon_image).show(ui);
+            }
+            if let Some(menu) = menu {
+                craft_menu::MenuBarUi::new(menu).show(ui);
+            }
+        },
+        |_, _| {},
+    );
+    if output.close_requested {
+        craft_ui::runtime::windows::WindowHost::of(ui.ctx()).act(egui::ViewportId::ROOT, craft_ui::runtime::windows::WindowAction::Close);
+    }
+}
+
+/// The installed macOS menu bar, or, when AppKit refused it, the minimal app menu from `fallback`: winit's default menu
+/// would otherwise stay, and its Quit (⌘Q) ends the process without the unsaved-changes check.
+#[cfg(any(target_os = "macos", test))]
+fn menu_or_quit_fallback<M, E: std::fmt::Display>(installed: Option<M>, fallback: impl FnOnce() -> Result<(), E>) -> Option<M> {
+    if installed.is_none()
+        && let Err(error) = fallback()
+    {
+        log::warn!("could not install the app menu: {error}");
+    }
+    installed
 }
 
 #[cfg(test)]

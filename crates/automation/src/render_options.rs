@@ -14,7 +14,7 @@ pub struct RenderOptions {
     pub node: Option<u64>,
     /// 2D: the output port
     pub port: Option<usize>,
-    /// Cook at full size instead of the preview size
+    /// Compatibility with callers that explicitly request authored graph dimensions.
     pub full: bool,
     /// 3D: UV repeats override (the session's view is not changed)
     pub tiling: Option<f32>,

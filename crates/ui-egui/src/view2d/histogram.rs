@@ -58,11 +58,6 @@ impl Histogram {
         }
     }
 
-    /// The tallest column of any series, at least 1
-    pub(super) fn peak(&self) -> u32 {
-        self.series.iter().flatten().copied().max().unwrap_or(1).max(1)
-    }
-
     /// The pixels and the tallest column between two fractions of the range; several series are averaged
     pub(super) fn selected(&self, range: [f32; 2]) -> HistogramSelection {
         let (first, last) = (column(range[0].min(range[1])), column(range[0].max(range[1])));
@@ -80,7 +75,7 @@ impl Histogram {
 }
 
 /// The column a value in 0..1 falls in
-fn column(value: f32) -> usize {
+pub(super) fn column(value: f32) -> usize {
     let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
     ((value * (BINS - 1) as f32 + 0.5) as usize).min(BINS - 1)
 }
@@ -146,12 +141,5 @@ mod tests {
 
         let together = Histogram::of(&color(), HistogramChannel::Rgb);
         assert_eq!(together.selected([0.0, 1.0]), HistogramSelection { pixels: 4, largest: 4 }, "three series are averaged");
-    }
-
-    #[test]
-    fn levels_follow_the_bit_depth() {
-        assert_eq!(level(1.0, 8), "255");
-        assert_eq!(level(0.5, 16), "32768");
-        assert_eq!(level(0.25, 32), "0.2500");
     }
 }

@@ -1,4 +1,4 @@
-//! View commands: the 2D and 3D views, the preview size, the library listing and inspection.
+//! Commands for the 2D and 3D views, library listing and inspection.
 
 use serde_json::{Value as J, json};
 
@@ -60,7 +60,6 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             s.view3d = view;
             Ok(J::Null)
         }),
-        cmd!("view.previewSize", "Preview size", [], None, "{size: 64..8192, or 0 for full size} caps node outputs while editing", always, preview_size),
         cmd!(
             "library.list",
             "Library",
@@ -121,13 +120,6 @@ fn load_mesh(s: &mut Session, p: &J) -> Result<J> {
 #[cfg(target_arch = "wasm32")]
 fn load_mesh(_: &mut Session, _: &J) -> Result<J> {
     Err(bad("view.3d.loadMesh", "the browser loads meshes with the file picker"))
-}
-
-fn preview_size(s: &mut Session, p: &J) -> Result<J> {
-    let size = u64p(p, "size").ok_or_else(|| bad("view.previewSize", "`size` is required"))?;
-    s.preview_size = if size == 0 { None } else { Some(size.clamp(64, 8192) as u32) };
-    s.dirty = true;
-    Ok(json!({"previewSize": s.preview_size}))
 }
 
 fn library(_: &mut Session, p: &J) -> Result<J> {

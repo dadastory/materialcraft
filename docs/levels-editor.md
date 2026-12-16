@@ -15,9 +15,10 @@ implementation.
 
 - **The input histogram**: how many pixels of the image feeding the node have each value, in
   256 bins over 0..1. A grayscale input shows one gray histogram; a color input shows red, green
-  and blue on top of each other. Values outside 0..1 count in the end bins. The bar heights scale
-  to the tallest bin *between* pure black and pure white, because masks pile up at the ends and
-  would flatten everything else. Without an input wire the editor says so.
+  and blue on top of each other. Values outside 0..1 count in the end bins. The editor is the
+  framework `LevelsEditor` (`crates/imaging`): it scales the bar heights to the tallest bin
+  *between* pure black and pure white, because masks pile up at the ends and would flatten
+  everything else. Without an input wire the editor says so.
 - **The clipped areas**: the parts of the histogram outside the input range are darkened. Those
   values all become the output low or high.
 - **The transfer curve** (accent line): the output value for every input value, so the effect
@@ -31,7 +32,7 @@ changes.
 | Handle | Row | Parameter | Behavior |
 |---|---|---|---|
 | Black triangle | under the histogram | *Level in low* | Cannot pass the high handle |
-| Gray triangle | under the histogram | *Level in mid* | Sits where the midtone acts: `in low + in mid × (in high − in low)`. It moves with the low and high handles and stays strictly inside the range (stored as 0.01..0.99) |
+| Gray triangle | under the histogram | *Level in mid* | Sits where the transfer curve reaches 50 % grey. It moves with the low and high handles and stays strictly inside the range (stored as 0.01..0.99) |
 | White triangle | under the histogram | *Level in high* | Cannot pass the low handle |
 | Black triangle | under the gradient bar | *Level out low* | Free |
 | White triangle | under the gradient bar | *Level out high* | Free; dragging it left of the low handle inverts the output |
@@ -67,10 +68,14 @@ The editor only sets the node's existing parameters, so there is nothing new to 
 
 ## Implementation and tests
 
-- `crates/ui-egui/src/levels_editor.rs`: `histogram`, `values`, `mid_position`, `drag_value`
-  (the handle constraints) and the drawing; called from `properties.rs` for `levels` nodes.
+- `crates/ui-egui/src/levels_editor.rs`: `histogram`, `values`, and the seam to the framework
+  `LevelsEditor` (`gamma_of`, `mid_of`); called from `property/node.rs` for `levels` nodes. The
+  framework editor orders the input ends and places the gamma thumb. The thumb sits where the
+  transfer curve reaches 50 % grey, a difference from production's linear `in_mid` slider; the
+  saved `in_mid` is unchanged and converts through the node's own exponent rule in both
+  directions.
 - `crates/nodes/src/atomic.rs`: the NaN guard in `levels_fn`.
-- Tests: `levels_editor::tests` (histogram counts, end bins and NaN; handle constraints and the
-  relative mid), `atomic::levels_tests` (identity, stretch and clip, the relative mid, output
+- Tests: `levels_editor::tests` (histogram counts, end bins and NaN; the editor's curve against
+  the node's cook), `atomic::levels_tests` (identity, stretch and clip, the relative mid, output
   range and inversion, threshold, NaN), and the `levels-editor` scene of the `snapshots` UI test,
   which renders the screenshot above.

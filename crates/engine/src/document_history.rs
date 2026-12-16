@@ -1,4 +1,5 @@
 use crate::snapshot::Snapshot;
+use materialcraft_core::Package;
 
 /// Snapshot stacks and gesture boundaries shared by active and inactive documents
 #[derive(Default)]
@@ -30,12 +31,25 @@ impl DocumentHistory {
         self.merge_key = None;
     }
 
+    /// Takes back the gesture still open (merged edits since the last [`Self::finish_edit`]): the state before it,
+    /// leaving no undo or redo step. `None` when no gesture is open.
+    pub(crate) fn cancel(&mut self) -> Option<Snapshot> {
+        self.merge_key.take()?;
+        self.undo.pop()
+    }
+
     pub(crate) fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
     pub(crate) fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// The package of the newest recorded state that was unmodified: a save point the redo stack holds (an undo past a
+    /// save), else the one the undo stack holds (the state the first edit after an open or a save started from).
+    pub(crate) fn unmodified(&self) -> Option<&Package> {
+        self.redo.iter().rev().chain(self.undo.iter().rev()).find(|snapshot| !snapshot.modified).map(|snapshot| &snapshot.pkg)
     }
 
     pub(crate) fn labels(&self) -> Vec<String> {

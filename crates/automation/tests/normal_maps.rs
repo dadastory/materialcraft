@@ -38,7 +38,7 @@ fn generated_normal_conventions_produce_the_same_surface_when_matched() {
 #[test]
 fn headless_render_honors_the_normal_y_command() {
     let mut session = new_session();
-    session.preview_size = Some(64);
+    session.graph_mut().unwrap().size = [6; 2];
     let node = execute(&mut session, "graph.node.add", &json!({"def": "uniform", "params": {"color": [0.5, 0.75, 1.0, 1.0]}})).unwrap()["id"].as_u64().unwrap();
     execute(&mut session, "graph.node.add", &json!({"def": "output", "connectFrom": {"node": node}, "params": {"usage": 1}})).unwrap();
     let mut headless = Headless::new(session, Filesystem::Denied);

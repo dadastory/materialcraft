@@ -10,7 +10,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "Align nodes",
         [],
         None,
-        "{mode: left|right|top|bottom|hcenter|vcenter|hdistribute|vdistribute, ids?: required for Function/FX-Map, pattern?: owner node id, function?: FunctionGraphTarget, graph?: owning graph index}",
+        "{mode: left|right|top|bottom|hcenter|vcenter|hdistribute|vdistribute|grid, ids?: required for Function/FX-Map, pattern?: owner node id, function?: FunctionGraphTarget, graph?: owning graph index}",
         has_graph,
         align
     )]
@@ -23,6 +23,7 @@ fn align(session: &mut Session, parameters: &Json) -> Result<Json> {
         .and_then(Json::as_array)
         .map(|ids| ids.iter().filter_map(Json::as_u64).collect())
         .unwrap_or_else(|| session.selection.iter().map(|id| id.0).collect());
+    let grid = session.grid_size;
     let target = SelectionTarget::resolve(session, parameters)?;
     if target.is_some() && parameters.get("ids").and_then(Json::as_array).is_none() {
         return Err(bad("graph.align", "ids are required for a Function Graph or FX-Map"));
@@ -30,13 +31,13 @@ fn align(session: &mut Session, parameters: &Json) -> Result<Json> {
     match target {
         Some(SelectionTarget::Function(target)) => {
             let mut graph = target.current(session)?.clone();
-            align_selected(graph.nodes.iter_mut().map(|node| (u64::from(node.id), &mut node.pos)).collect(), &ids, mode)?;
+            align_selected(graph.nodes.iter_mut().map(|node| (u64::from(node.id), &mut node.pos)).collect(), &ids, mode, grid)?;
             crate::graph_validation::function(&graph).map_err(|error| bad("graph.align", error))?;
             session.edit("Align nodes", |session| target.replace(session, graph))?;
         }
         Some(SelectionTarget::Pattern(owner)) => {
             let mut graph = SelectionTarget::pattern(session, owner)?.clone();
-            align_selected(graph.nodes.iter_mut().map(|node| (u64::from(node.id), &mut node.position)).collect(), &ids, mode)?;
+            align_selected(graph.nodes.iter_mut().map(|node| (u64::from(node.id), &mut node.position)).collect(), &ids, mode, grid)?;
             crate::graph_validation::pattern(&graph).map_err(|error| bad("graph.align", error))?;
             session.edit("Align nodes", |session| {
                 session.graph_mut()?.node_mut(owner)?.params.insert("pattern".into(), Value::PatternGraph(Box::new(graph)));
@@ -45,20 +46,27 @@ fn align(session: &mut Session, parameters: &Json) -> Result<Json> {
         }
         None => {
             session.edit("Align nodes", |session| {
-                align_selected(session.graph_mut()?.nodes.iter_mut().map(|node| (node.id.0, &mut node.pos)).collect(), &ids, mode)
+                align_selected(session.graph_mut()?.nodes.iter_mut().map(|node| (node.id.0, &mut node.pos)).collect(), &ids, mode, grid)
             })?;
         }
     }
     Ok(Json::Null)
 }
 
-fn align_selected(mut positions: Vec<(u64, &mut [f32; 2])>, ids: &[u64], mode: &str) -> Result<()> {
+fn align_selected(mut positions: Vec<(u64, &mut [f32; 2])>, ids: &[u64], mode: &str, grid: u32) -> Result<()> {
     let present: std::collections::BTreeSet<_> = positions.iter().map(|(id, _)| *id).collect();
     if let Some(id) = ids.iter().find(|id| !present.contains(id)) {
         return Err(bad("graph.align", format!("no node {id}")));
     }
     let selected: std::collections::BTreeSet<_> = ids.iter().copied().collect();
     positions.retain(|(id, _)| selected.contains(id));
+    if mode == "grid" {
+        for (_, position) in positions {
+            *position = crate::graph_grid::snap_position(*position, Some(grid));
+        }
+        return Ok(());
+    }
+
     align_positions(positions.into_iter().map(|(_, position)| position).collect(), mode)
 }
 

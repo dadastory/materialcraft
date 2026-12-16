@@ -1,8 +1,9 @@
 name: MaterialCraft unsigned nightly
 
-# Enabled for supervised manual runs by the reviewed manual actors only; no schedule yet.
-# A later explicit opt-in may add a cadence (and a scheduled dispatch transport with it).
+# Runs daily at 04:30 UTC or on manual dispatch by a release manager
 on:
+  schedule:
+    - cron: '30 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -10,25 +11,30 @@ permissions:
 
 jobs:
   unsigned:
-    # Actual context guards only; no inherited/platform secrets.
+    # Admit only scheduled or supervised runs on the official main branch
     if: >-
       github.repository == 'storytold/materialcraft' &&
       github.ref == 'refs/heads/main' && github.ref_type == 'branch' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    # Maximum for the reusable workflow. Its compiler narrows to contents/actions read;
-    # no OIDC, attestation write, release environment or platform secrets in compilation.
+
+    # Provenance requires OIDC and attestation write only after compilation
     permissions:
       contents: read
       actions: read
       attestations: write
       id-token: write
-    uses: storytold/craft-common-actions/.github/workflows/nightly-unsigned.yml@be00e5ccd18b68e950c8a08532f2230e7c3d0cba
+    uses: storytold/craft-common-actions/.github/workflows/nightly-unsigned.yml@main
     with:
-      tooling-revision: be00e5ccd18b68e950c8a08532f2230e7c3d0cba
+      tooling-revision: main
       app-name: materialcraft
+
+      # Coordinate this opt-in with the protected signer policy before the first producer run
+      web-packages: true
+      trunk-version: "0.22.2"
+
       manual-actors: '["bflatastic","dylanmtaylor","echelon","FredApps","skylartaylor"]'
       craft-fonts-ref: c1db6d1a8ed772191241c3d185e2104be84d8691
-      # One producer run builds every listed platform for one all-or-nothing release. The pin is the
-      # craft-common-actions main commit that merged the exact-analysis admission (#371, after #370,
-      # #369 and #364).
+
+      # The signer requires every listed platform from the same producer run
       platforms: '["windows-x86_64","linux-x86_64","macos-aarch64"]'
+      linux-package-formats: '["deb","rpm","appimage","flatpak","oci","arch"]'

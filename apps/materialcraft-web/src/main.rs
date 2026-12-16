@@ -37,6 +37,7 @@ mod tests {
         assert!(hint.contains("failed to") && hint.contains("<a href=\"\">Reload</a>"), "{hint}");
         assert!(html.contains("animation: materialcraft-stalled"), "the hint appears after a delay");
         assert!(html.contains("id=\"materialcraft_canvas\"") && html.contains("data-cargo-profile=\"wasm-release\""));
+        assert!(html.contains("data-compression-algorithm=\"gzip\""), "release WASM uses Trunk's generated gzip loader");
         assert!(!html.contains("<script"), "trunk injects the generated loader; the page has no script of its own");
     }
 

@@ -1,6 +1,7 @@
 //! The session: the open package, the graph being edited, selection, views, snapshot undo and
 //! the cook cache.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use craft_texture::Image;
@@ -46,6 +47,9 @@ impl CameraPrefs {
 /// The prefix of warning lines in [`Session::log`].
 pub const WARNING_PREFIX: &str = "Warning: ";
 
+/// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
+pub(crate) type ResolvedEntries = (Vec<(String, usize)>, Arc<Vec<crate::node_library::LibraryEntry>>);
+
 pub struct Session {
     pub environment: materialcraft_core::EvaluationEnvironment,
     pub document_id: u64,
@@ -59,6 +63,8 @@ pub struct Session {
     pub pkg: Package,
     /// Where the package was opened from or last saved to.
     pub path: Option<String>,
+    /// Original link base when import warnings require a new save destination.
+    pub(crate) recovery_origin: Option<String>,
     /// Index of the graph being edited.
     pub graph: usize,
     pub selection: Vec<NodeId>,
@@ -71,13 +77,14 @@ pub struct Session {
     /// Opening a material graph shows its outputs in the 3D view (Preferences ▸ Graph)
     pub view_outputs_on_open: bool,
     pub material_preview: crate::MaterialPreview,
+    pub(crate) material_bindings: Mutex<Option<crate::material_preview::MaterialBindings>>,
     pub(crate) cooked_graph: Option<usize>,
     pub(crate) material_cooked: std::collections::BTreeMap<usize, Cooked>,
-    /// Cap on node output size while editing (`None` = full size).
-    pub preview_size: Option<u32>,
     /// 3D view camera preferences (set with [`Session::set_camera_prefs`]).
     pub camera: CameraPrefs,
     pub history_prefs: crate::HistoryPrefs,
+    /// The graph units snapping rounds to (`graph.grid.size`); an app preference, not part of a package
+    pub grid_size: u32,
     pub library_cache_prefs: crate::LibraryCachePrefs,
     /// Requests handled by the UI without editing packages or their undo histories.
     pub library_cache_clear_epoch: u64,
@@ -90,12 +97,16 @@ pub struct Session {
     pub explorer_clipboard: Option<crate::ExplorerClipboard>,
     /// The last cook of the open graph.
     pub cooked: Cooked,
+    pub(crate) inspection_means: Mutex<crate::inspection_means::InspectionMeans>,
     /// Set when the graph changed and needs cooking.
     pub dirty: bool,
     /// Synchronous cooks invalidate older worker results
     pub cook_epoch: u64,
     /// Cooked node outputs, shared with background cooks.
     pub cache: Arc<Mutex<Cache>>,
+    pub blur_executor: Option<Arc<dyn materialcraft_nodes::atomic::BlurExecutor>>,
+    pub cook_resources: crate::CookResources,
+    pub(crate) blur_factory: Option<crate::cook_resources::BlurFactory>,
     /// A mesh loaded for the 3D view (`scene: "custom"`): its file name and geometry.
     pub custom_mesh: Option<(String, Arc<materialcraft_geom::Mesh>)>,
     /// Changes on each successful mesh load, including loads under the same name
@@ -107,9 +118,45 @@ pub struct Session {
     pub(crate) history: crate::document_history::DocumentHistory,
     group: Option<(Snapshot, bool)>,
     decoded: Arc<Mutex<crate::decoded_images::DecodedImages>>,
+    // The live document decides which resources may remain cached after workers finish
+    owns_decoded_resources: bool,
+    /// Counts document changes and undo/redo restores; not saved.
+    revision: u64,
+    /// Counts installs of the library or of linked sources.
+    library_generation: u64,
+    /// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
+    pub(crate) library_entries: Mutex<Option<ResolvedEntries>>,
 }
 
 impl Session {
+    /// A number that changes whenever the node library's entries change, so a reader rebuilds only then.
+    pub fn library_generation(&self) -> u64 {
+        self.library_generation
+    }
+
+    /// A number that changes whenever the document changes or an undo or redo restores it, so a reader (autosave)
+    /// sees a change a later edit back to the same content would hide.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Another document became active. Its content can have changed while it was inactive (an edit, undo or a linked
+    /// source naming it) without advancing [`Self::revision`], so the switch advances it.
+    pub(crate) fn document_switched(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// The package as last saved or opened: the open one while unmodified, else the newest unmodified state the undo
+    /// history recorded; `None` once the history's limit dropped it.
+    pub fn saved_package(&self) -> Option<&Package> {
+        if self.modified { self.history.unmodified() } else { Some(&self.pkg) }
+    }
+
+    /// Records that the library or the linked sources the entries resolve against were replaced.
+    pub(crate) fn library_installed(&mut self) {
+        self.library_generation = self.library_generation.wrapping_add(1);
+    }
+
     /// Open a package with the process's installed node library.
     pub fn new(pkg: Package) -> Session {
         Self::with_library(pkg, crate::node_library::NodeLibrary::shared())
@@ -134,10 +181,12 @@ impl Session {
             linked_sources: pkg.dependencies.clone(),
             library_sources,
             material_preview: crate::MaterialPreview::for_graph(&pkg, 0),
+            material_bindings: Mutex::default(),
             cooked_graph: None,
             material_cooked: std::collections::BTreeMap::new(),
             pkg,
             path: None,
+            recovery_origin: None,
             graph: 0,
             selection: Vec::new(),
             annotation_selection: None,
@@ -146,9 +195,9 @@ impl Session {
             view3d: View3d::default(),
             default_view3d: None,
             view_outputs_on_open: true,
-            preview_size: Some(512),
             camera: CameraPrefs::default(),
             history_prefs: crate::HistoryPrefs::default(),
+            grid_size: crate::graph_grid::GRID_SPACING,
             library_cache_prefs: crate::LibraryCachePrefs::default(),
             library_cache_clear_epoch: 0,
             modified: false,
@@ -158,8 +207,12 @@ impl Session {
             embedded_clipboard: None,
             explorer_clipboard: None,
             cooked: Cooked::default(),
+            inspection_means: Mutex::default(),
             dirty: true,
             cook_epoch: 0,
+            blur_executor: None,
+            blur_factory: None,
+            cook_resources: crate::CookResources::default(),
             cache: Arc::new(Mutex::new(Cache::default())),
             custom_mesh: None,
             custom_mesh_generation: 0,
@@ -169,6 +222,10 @@ impl Session {
             history: Default::default(),
             group: None,
             decoded: Arc::new(Mutex::new(crate::decoded_images::DecodedImages::default())),
+            owns_decoded_resources: true,
+            revision: 0,
+            library_generation: 0,
+            library_entries: Mutex::new(None),
         };
 
         session.refresh_links();
@@ -181,6 +238,7 @@ impl Session {
         }
 
         session.library = library;
+        session.library_installed();
         session
     }
 
@@ -251,6 +309,7 @@ impl Session {
         if let Some((snap, edited)) = self.group.take()
             && edited
         {
+            self.reset_changed_sampling(&snap.pkg);
             self.history.record(snap, None, self.history_prefs.undo_limit as usize);
             self.refresh_links();
         }
@@ -295,6 +354,7 @@ impl Session {
                 if let Some((_, edited)) = self.group.as_mut() {
                     *edited = true;
                 } else {
+                    self.reset_changed_sampling(&snapshot.pkg);
                     self.history.record(snapshot, key, self.history_prefs.undo_limit as usize);
                 }
                 self.changed();
@@ -315,15 +375,19 @@ impl Session {
         self.annotation_target = s.annotation_target;
         self.material_preview = s.material_preview;
         self.modified = s.modified;
+        self.revision = self.revision.wrapping_add(1);
         self.dirty = s.dirty || self.cook_epoch != s.cook_epoch;
         if self.cook_epoch != s.cook_epoch {
             self.clear_preview_results();
+        } else {
+            self.select_cooked_graph();
         }
     }
 
     /// Mark the document modified and in need of a cook.
     pub fn changed(&mut self) {
         self.modified = true;
+        self.revision = self.revision.wrapping_add(1);
         self.dirty = true;
 
         // Publish a grouped edit only after it succeeds, so rollback cannot dirty other packages
@@ -353,11 +417,35 @@ impl Session {
 
         let s = self.history.undo(self.snapshot(""), self.history_prefs.undo_limit as usize)?;
         let label = s.label.clone();
+        self.reset_changed_sampling(&s.pkg);
         self.restore(s);
         self.finish_edit();
         self.dirty = true;
         self.refresh_links();
         Some(label)
+    }
+
+    /// Rolls back a gesture's merged edits (`edit_merged` since the last `finish_edit`) on every open document, to
+    /// the state before the gesture, modified flag included, leaving no undo or redo step. False when no gesture edit
+    /// is open, so the caller can fall back to setting the value back.
+    pub fn cancel_edit(&mut self) -> bool {
+        if self.group.is_some() {
+            return false;
+        }
+        let mut cancelled = false;
+        if let Some(snapshot) = self.history.cancel() {
+            self.reset_changed_sampling(&snapshot.pkg);
+            self.restore(snapshot);
+            self.dirty = true;
+            cancelled = true;
+        }
+        for document in self.documents.values_mut() {
+            cancelled |= document.cancel_edit();
+        }
+        if cancelled {
+            self.refresh_links();
+        }
+        cancelled
     }
 
     pub fn redo(&mut self) -> Option<String> {
@@ -368,6 +456,7 @@ impl Session {
 
         let s = self.history.redo(self.snapshot(""), self.history_prefs.undo_limit as usize)?;
         let label = s.label.clone();
+        self.reset_changed_sampling(&s.pkg);
         self.restore(s);
         self.finish_edit();
         self.dirty = true;
@@ -391,27 +480,52 @@ impl Session {
                 .flat_map(|(file, package)| package.resources.iter().map(move |resource| (format!("{file}\0{}", resource.name), resource.bytes.clone()))),
         );
         let decoded = self.decoded.clone();
-
-        // Release decoded images of deleted or replaced resources
-        let hashes = resources.iter().map(|(_, bytes)| bytes.content_hash()).collect();
-        decoded.lock().unwrap_or_else(PoisonError::into_inner).retain_resources(&hashes);
+        self.retain_decoded_resources(resources.iter().map(|(_, bytes)| bytes.content_hash()));
         move |requested: &str| {
-            let (name, linear) = craft_texture::split_resource_key(requested);
+            let (name, space) = materialcraft_nodes::BitmapColorSpace::split_resource_key(requested);
             let (_, bytes) = resources.iter().find(|(name_candidate, _)| name_candidate == name)?;
-            let key = (bytes.content_hash(), linear);
-            if let Some(image) = decoded.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
-                return Some(image);
-            }
+            let key = (bytes.content_hash(), space);
+            crate::decoded_images::DecodedImages::decode(&decoded, key, || materialcraft_formats::decode_with_color_space(bytes.as_slice(), space).ok())
+        }
+    }
 
-            let image = materialcraft_formats::decode(bytes.as_slice(), linear).ok()?;
-            decoded.lock().unwrap_or_else(PoisonError::into_inner).insert(key, image.clone());
-            Some(image)
+    fn retain_decoded_resources(&self, hashes: impl Iterator<Item = u64>) {
+        if self.owns_decoded_resources {
+            let hashes = hashes.collect();
+            self.decoded.lock().unwrap_or_else(PoisonError::into_inner).retain_resources(hashes);
+        }
+    }
+
+    /// Capture the document at submission. Construct its export session on the worker.
+    pub fn export_snapshot(&self) -> impl FnOnce() -> Self + Send + 'static {
+        let packages = std::iter::once(&self.pkg).chain(self.pkg.dependencies.values().map(AsRef::as_ref));
+        self.retain_decoded_resources(packages.flat_map(|p| p.resources.iter().map(|r| r.bytes.content_hash())));
+        let package = self.pkg.clone();
+        let library = self.library.clone();
+        let graph = self.graph;
+        let environment = self.environment;
+        let resources = self.cook_resources;
+        let cache = self.cache.clone();
+        let decoded = self.decoded.clone();
+        let executor = self.blur_executor.clone();
+        move || {
+            let mut session = Self::with_library(package, library);
+            session.graph = graph;
+            session.environment = environment;
+            session.cook_resources = resources;
+            session.cache = cache;
+            session.decoded = decoded;
+            session.owns_decoded_resources = false;
+            session.blur_executor = executor;
+            session
         }
     }
 
     /// Forget every decoded resource image (the package was replaced).
     pub(crate) fn clear_decoded(&self) {
-        self.decoded.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        if self.owns_decoded_resources {
+            self.decoded.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        }
     }
 
     /// Background thumbnails need much less retention than the editable document.
@@ -420,13 +534,81 @@ impl Session {
         self.decoded = Arc::new(Mutex::new(crate::decoded_images::DecodedImages::new(16 << 20)));
     }
 
-    /// Cook the open graph now (at the preview size), on this thread.
+    // An extent or seed edit releases acquired input textures even if another edit restores
+    // the original value before the next preview. A grouped edit publishes only once.
+    fn reset_changed_sampling(&mut self, other: &Package) {
+        self.retire_intermediates(Some(other));
+    }
+
+    // A synchronous uncached cook replaces every intermediate but keeps the sampling history
+    fn retire_intermediates(&mut self, previous: Option<&Package>) {
+        let retire = |index: usize, cooked: &mut Cooked| {
+            if let Some(previous) = previous {
+                let context = |package: &Package| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
+                if context(&self.pkg) == context(previous) {
+                    return;
+                }
+
+                cooked.preview_sampling = None;
+            }
+            cooked.preview_plan = None;
+
+            // Keep the selected images, graph outputs and displayed material until publication
+            let Some(graph) = self.pkg.graphs.get(index) else { return };
+            let mut keep: std::collections::BTreeSet<_> = graph.nodes.iter().filter(|n| n.def == "output").map(|n| n.id).collect();
+            keep.extend(self.material_preview.channels.values().filter(|s| s.graph == index).map(|s| s.node));
+            if index == self.graph {
+                keep.extend(self.view2d.node);
+                keep.extend(self.selection.iter().copied());
+            }
+            for (id, result) in &mut cooked.nodes {
+                if !keep.contains(id)
+                    && !result.outputs.is_empty()
+                    && result.outputs.iter().all(|output| matches!(output, materialcraft_eval::NodeOutput::Device(_)))
+                {
+                    result.outputs = Arc::default();
+                }
+            }
+        };
+        if let Some(index) = self.cooked_graph {
+            retire(index, &mut self.cooked);
+        }
+        for (&index, cooked) in &mut self.material_cooked {
+            retire(index, cooked);
+        }
+    }
+
+    /// Take the sampling history from published graph previews before starting another cook.
+    pub fn preview_sampling(&self) -> BTreeMap<usize, Arc<materialcraft_eval::PreviewSampling>> {
+        self.cooked_graph
+            .into_iter()
+            .map(|graph| (graph, &self.cooked))
+            .chain(self.material_cooked.iter().map(|(&graph, cooked)| (graph, cooked)))
+            .filter_map(|(graph, cooked)| cooked.preview_sampling.clone().map(|sampling| (graph, sampling)))
+            .collect()
+    }
+
+    pub(crate) fn evaluation_options<'a>(&'a self, decoder: &'a materialcraft_eval::ResourceDecoder<'a>) -> Options<'a> {
+        let mut options = Options::new(decoder);
+        options.blur_executor = self.blur_executor.as_deref();
+        options.environment = self.environment;
+        options
+    }
+
+    /// Cook the open graph at its authored size, on this thread.
     pub fn cook(&mut self) -> &Cooked {
+        if self.cook_resources.cache_mib == 0 {
+            self.retire_intermediates(None);
+        }
+
         let dec = self.resource_decoder();
-        let mut opts = Options::new(&dec);
-        opts.environment = self.environment;
-        opts.max_size = self.preview_size;
-        let cooked = crate::PreviewCook::run(&self.pkg, self.graph, &self.material_preview.graphs(), &opts, &self.cache);
+        let previous = (self.cooked_graph == Some(self.graph)).then_some(&self.cooked);
+        let mut opts = Options::session_preview(&dec, self.environment, self.graph, &self.cache, self.blur_executor.as_ref(), previous);
+        let observer = materialcraft_eval::CookObserver { focus: None, previous_ms: self.cooked.node_times(), finished: &|_, _| {} };
+        if self.cooked_graph == Some(self.graph) && !observer.previous_ms.is_empty() {
+            opts.observer = Some(&observer);
+        }
+        let cooked = crate::PreviewCook::with_previous(&self.pkg, self.graph, &self.material_preview.graphs(), &opts, &self.cache, &self.preview_sampling());
         self.accept_preview(cooked);
         self.dirty = false;
         self.cook_epoch = self.cook_epoch.wrapping_add(1);
@@ -447,8 +629,7 @@ impl Session {
     /// Cook graph `gi` at full size, without touching the preview results.
     pub fn cook_full(&self, gi: usize) -> Cooked {
         let dec = self.resource_decoder();
-        let mut opts = Options::new(&dec);
-        opts.environment = self.environment;
+        let opts = self.evaluation_options(&dec);
         materialcraft_eval::cook(&self.pkg, gi, &opts, &self.cache)
     }
 
@@ -459,9 +640,13 @@ impl Session {
         }
     }
 
-    /// The image the 2D view shows: the chosen node's port, else the first output node, else the
-    /// last selected node.
+    /// The image at the pinned port, last selection or first graph output.
     pub fn view2d_image(&self) -> Option<(NodeId, &Image)> {
+        self.view2d_output().map(|(node, _, image)| (node, image))
+    }
+
+    /// The selected 2D source, even while its new pixels are still being computed.
+    pub fn view2d_target(&self) -> Option<(NodeId, usize)> {
         let g = self.graph().ok()?;
         let id = self
             .view2d
@@ -470,7 +655,13 @@ impl Session {
             .or_else(|| self.selection.last().copied())
             .or_else(|| g.nodes.iter().find(|n| n.def == "output").map(|n| n.id))?;
         let port = if Some(id) == self.view2d.node { self.view2d.port } else { 0 };
-        self.cooked.image(id, port).or_else(|| self.cooked.image(id, 0)).map(|i| (id, i))
+        Some((id, port))
+    }
+
+    /// Includes the port that supplied the pixels, including a fallback to port zero.
+    pub fn view2d_output(&self) -> Option<(NodeId, usize, &Image)> {
+        let (id, port) = self.view2d_target()?;
+        self.cooked.image(id, port).map(|image| (id, port, image)).or_else(|| self.cooked.image(id, 0).map(|image| (id, 0, image)))
     }
 
     /// Use new 3D camera preferences, pulling the orbit target back within a lowered pan limit.

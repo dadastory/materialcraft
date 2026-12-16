@@ -16,7 +16,7 @@ fn new_processors_start_with_empty_functions_and_preserve_them_in_sbs() {
         let target = FunctionGraphTarget::Parameter { node, parameter: "function".into() };
 
         assert_eq!(target.current(&session).unwrap(), &FunctionGraph::default(), "{definition}");
-        session.preview_size = Some(16);
+        session.graph_mut().unwrap().size = [4; 2];
         session.cook();
         assert_eq!(session.cooked.nodes[&node].error.as_deref(), Some("function has no result node"), "{definition}");
 
@@ -45,7 +45,7 @@ fn new_fx_map_starts_with_a_quadrant_output() {
 #[test]
 fn atomic_sample_round_trips_through_native_fields_and_cooks_identically() {
     let mut original = Session::new(atomic_sample().unwrap());
-    original.preview_size = Some(64);
+    original.graph_mut().unwrap().size = [6; 2];
     original.cook();
     for result in original.cooked.nodes.values() {
         assert!(result.error.is_none(), "{:?}", result.error);
@@ -63,7 +63,7 @@ fn atomic_sample_round_trips_through_native_fields_and_cooks_identically() {
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
 
     let mut loaded = Session::new(read.pkg);
-    loaded.preview_size = Some(64);
+    loaded.graph_mut().unwrap().size = [6; 2];
     loaded.cook();
 
     assert_eq!(original.graph().unwrap().connections.len(), loaded.graph().unwrap().connections.len());
@@ -130,9 +130,17 @@ fn native_value_types_survive_processors_and_sbs() {
     let read = read_sbs(&write_sbs(&package).unwrap(), "values.sbs", &|_| None).unwrap();
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     let mut session = Session::new(read.pkg);
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
-    for (node, expected) in session.graph().unwrap().nodes.iter().zip(values) {
+    for (node, authored) in session.graph().unwrap().nodes.iter().zip(values) {
+        let Some(Value::Function(function)) = node.params.get("function") else { panic!("missing value function") };
+        let constant = function.node(function.output.unwrap()).unwrap();
+        assert_eq!(constant.value.as_ref(), Some(&authored));
+        let expected = match authored {
+            Value::Int(16_777_217) => Value::Int(16_777_216),
+            Value::Int2([i32::MIN, i32::MAX]) => Value::Int2([i32::MIN, i32::MIN]),
+            value => value,
+        };
         assert_eq!(session.cooked.value(node.id, 0), Some(&expected), "{:?}", session.cooked.nodes[&node.id].error);
     }
 }
@@ -188,7 +196,7 @@ fn exposed_parameter_binding_remains_live_after_saving() {
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
     let mut loaded = Session::new(loaded.pkg);
-    loaded.preview_size = Some(32);
+    loaded.graph_mut().unwrap().size = [5; 2];
     loaded.cook();
     let before = loaded.cooked.image(blur, 0).unwrap().data().to_vec();
     execute(&mut loaded, "graph.exposed.set", &json!({"id": "radius", "value": 0.0})).unwrap();
@@ -212,7 +220,7 @@ fn levels_preserve_independent_rgba_parameters_in_sbs() {
     let loaded = read_sbs(&write_sbs(&session.pkg).unwrap(), "levels.sbs", &|_| None).unwrap();
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     let mut session = Session::new(loaded.pkg);
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     session.cook();
     let pixel = session.cooked.image(materialcraft_engine::core::NodeId(levels), 0).unwrap().get(0, 0, false);
     for (actual, expected) in pixel.into_iter().zip([0.5, 0.4, 0.3, 0.2]) {

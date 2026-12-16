@@ -98,6 +98,8 @@ pub struct View3d {
 }
 
 impl View3d {
+    /// Places the studio key to one side of the initial camera so adjacent faces read differently.
+    const STUDIO_ROTATION: f32 = 45.0;
     pub const FOCAL_LENGTH: std::ops::RangeInclusive<f32> = 0.01..=100.0;
     /// Camera distance, in mesh radii
     pub const DISTANCE: std::ops::RangeInclusive<f32> = 1.2..=20.0;
@@ -181,7 +183,7 @@ impl View3d {
         self.pitch = held(self.pitch, fresh.pitch, -89.0..=89.0);
         self.distance = held(self.distance, fresh.distance, View3d::DISTANCE);
         self.target = self.target.map(|axis| if axis.is_finite() { axis } else { 0.0 });
-        self.env_rotation = held(self.env_rotation, 0.0, -360.0..=360.0).rem_euclid(360.0);
+        self.env_rotation = held(self.env_rotation, Self::STUDIO_ROTATION, -360.0..=360.0).rem_euclid(360.0);
         self.exposure = held(self.exposure, 0.0, View3d::EXPOSURE);
         self.height_scale = held(self.height_scale, fresh.height_scale, View3d::HEIGHT_SCALE);
         self.height_level = held(self.height_level, fresh.height_level, 0.0..=1.0);
@@ -282,7 +284,7 @@ impl Default for View3d {
             distance: 3.2,
             target: [0.0; 3],
             environment: "studio".into(),
-            env_rotation: 0.0,
+            env_rotation: Self::STUDIO_ROTATION,
             exposure: 0.0,
             height_scale: 0.04,
             height_level: 0.0,

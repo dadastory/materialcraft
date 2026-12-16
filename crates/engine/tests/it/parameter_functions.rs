@@ -16,7 +16,6 @@ fn node(session: &mut Session, definition: &str) -> NodeId {
 #[test]
 fn output_size_function_controls_resolution_and_survives_sbs() {
     let mut session = new_session();
-    session.preview_size = None;
     command(&mut session, "graph.size", json!({"width": 64, "height": 64}));
     let owner = node(&mut session, "uniform");
     let function = FunctionGraph::constant(Value::Int2([1, -1]));
@@ -35,7 +34,6 @@ fn output_size_function_controls_resolution_and_survives_sbs() {
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
     let mut reopened = Session::new(loaded.pkg);
-    reopened.preview_size = None;
     let owner = reopened.graph().unwrap().nodes.iter().find(|node| node.def == "uniform").unwrap().id;
     let cooked = reopened.cook();
     let image = cooked.image(owner, 0).unwrap();
@@ -65,6 +63,40 @@ fn empty_creation_has_no_output_and_constant_creation_uses_the_current_value() {
 }
 
 #[test]
+fn replacing_a_function_with_its_value_uses_the_session_executor_and_its_cpu_fallback() {
+    use materialcraft_engine::{
+        core::OutputFormat,
+        image::Image,
+        nodes::atomic::{BlurAxis, BlurExecution, BlurExecutor},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[derive(Default)]
+    struct DecliningFilter(AtomicBool);
+    impl BlurExecutor for DecliningFilter {
+        fn execute(&self, _: &Image, _: &[BlurAxis], _: OutputFormat, _: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
+            self.0.store(true, Ordering::Relaxed);
+            None
+        }
+    }
+
+    let mut session = new_session();
+    session.graph_mut().unwrap().size = [6; 2];
+    let owner = node(&mut session, "blur");
+    let value = Value::Float(14.5);
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "intensity", "function": FunctionGraph::constant(value.clone())}));
+    let executor = Arc::new(DecliningFilter::default());
+    session.blur_executor = Some(executor.clone());
+    command(&mut session, "graph.node.function", json!({"id": owner, "param": "intensity", "mode": "constant"}));
+    let graph = &session.graph().unwrap().node(owner).unwrap().functions["intensity"];
+    assert!(executor.0.load(Ordering::Relaxed));
+    assert_eq!(graph.node(graph.output.unwrap()).unwrap().value.as_ref(), Some(&value));
+}
+
+#[test]
 fn exposed_parameters_are_editable_get_functions() {
     let mut session = new_session();
     let owner = node(&mut session, "blend");
@@ -88,7 +120,6 @@ fn native_dynamic_output_size_is_not_discarded_on_load() {
     </compNodes></graph></content></package>"#;
     let loaded = formats::sbs::read_sbs(xml, "original.sbs", &|_| None).unwrap();
     let mut session = Session::new(loaded.pkg);
-    session.preview_size = None;
     let owner = session.graph().unwrap().nodes[0].id;
 
     let cooked = session.cook();
@@ -99,11 +130,10 @@ fn native_dynamic_output_size_is_not_discarded_on_load() {
 }
 
 #[test]
-fn inherited_size_functions_use_nominal_input_size_before_preview_capping() {
+fn inherited_size_functions_use_nominal_input_size_in_the_editor_and_bounded_cooks() {
     use materialcraft_engine::core::{BaseParameter, ValueType};
 
     let mut session = new_session();
-    session.preview_size = Some(16);
     command(&mut session, "graph.size", json!({"width": 64, "height": 64}));
     let source = node(&mut session, "uniform");
     command(
@@ -125,7 +155,12 @@ fn inherited_size_functions_use_nominal_input_size_before_preview_capping() {
     assert_eq!(cooked.nodes[&owner].error, None);
     assert_eq!(cooked.nodes[&owner].base.size, [256, 64]);
     assert_eq!(cooked.nodes[&owner].base_values[&BaseParameter::OutputSize], Value::Int2([1, 0]));
-    assert_eq!((cooked.image(owner, 0).unwrap().width(), cooked.image(owner, 0).unwrap().height()), (16, 4));
+    assert_eq!((cooked.image(owner, 0).unwrap().width(), cooked.image(owner, 0).unwrap().height()), (256, 64));
+    let mut options = materialcraft_engine::eval::Options::new(&|_| None);
+    options.max_size = Some(16);
+    let bounded = materialcraft_engine::eval::cook(&session.pkg, session.graph, &options, &session.cache);
+    assert_eq!(bounded.nodes[&owner].base.size, [256, 64]);
+    assert_eq!((bounded.image(owner, 0).unwrap().width(), bounded.image(owner, 0).unwrap().height()), (16, 4));
 
     command(
         &mut session,
@@ -144,7 +179,7 @@ fn every_base_function_preserves_its_type_inheritance_and_value_in_sbs() {
     use materialcraft_engine::core::{BaseParameter, ParameterInheritance};
 
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let owner = node(&mut session, "uniform");
     let cases = [
         (BaseParameter::OutputSize, Value::Int2([6, 5])),
@@ -167,7 +202,7 @@ fn every_base_function_preserves_its_type_inheritance_and_value_in_sbs() {
     let loaded = formats::sbs::read_sbs(&saved, "base-functions.sbs", &|_| None).unwrap();
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     let mut reopened = Session::new(loaded.pkg);
-    reopened.preview_size = Some(16);
+    reopened.graph_mut().unwrap().size = [4; 2];
     let owner = reopened.graph().unwrap().nodes[0].id;
     for (parameter, _) in &cases {
         assert_eq!(parameter.inheritance(&reopened.graph().unwrap().node(owner).unwrap().base), ParameterInheritance::Absolute);
@@ -189,7 +224,7 @@ fn every_base_function_preserves_its_type_inheritance_and_value_in_sbs() {
 #[test]
 fn constant_replacement_freezes_the_driven_value_and_reset_is_undoable() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let owner = node(&mut session, "blur");
     command(&mut session, "graph.exposed.add", json!({"id": "amount", "bind": {"node": owner, "param": "intensity"}}));
     command(&mut session, "graph.exposed.set", json!({"id": "amount", "value": 3.0}));
@@ -211,7 +246,7 @@ fn constant_replacement_freezes_the_driven_value_and_reset_is_undoable() {
 #[test]
 fn empty_and_wrong_type_functions_remain_editable_but_report_cook_errors() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let owner = node(&mut session, "uniform");
     for function in [FunctionGraph::default(), FunctionGraph::constant(Value::Float(2.0))] {
         command(&mut session, "graph.node.function", json!({"id": owner, "base": true, "param": "outputsize", "function": function}));
@@ -237,6 +272,7 @@ fn instance_parameter_functions_work_without_stored_literals_and_use_instance_si
     source.node_mut(color).unwrap().params.insert("color_mode".into(), Value::Bool(false));
     source.node_mut(color).unwrap().functions.insert("color".into(), FunctionGraph::input("amount", ValueType::Float4));
     source.exposed.push(materialcraft_engine::core::ExposedParameter {
+        connectable: false,
         description: String::new(),
         editor: None,
         clamp: false,
@@ -264,7 +300,6 @@ fn instance_parameter_functions_work_without_stored_literals_and_use_instance_si
     let mut package = Package::new("Instances");
     package.graphs = vec![parent, source];
     let mut session = Session::new(package);
-    session.preview_size = None;
     command(&mut session, "graph.node.function", json!({"id": owner, "param": "amount", "function": FunctionGraph::constant(Value::Float4([0.75; 4]))}));
 
     let result = session.cook();
@@ -286,7 +321,7 @@ fn instance_parameter_functions_work_without_stored_literals_and_use_instance_si
 #[test]
 fn color_boolean_enum_and_text_parameters_use_typed_function_outputs() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     for (definition, parameter, value) in [
         ("uniform", "color", Value::Float4([0.2, 0.4, 0.6, 1.0])),
         ("uniform", "color_mode", Value::Bool(false)),
@@ -327,7 +362,7 @@ fn color_boolean_enum_and_text_parameters_use_typed_function_outputs() {
 #[test]
 fn native_channel_parameters_accept_scalar_functions_without_changing_their_bodies() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     for (definition, parameters) in [("levels", &["in_low", "in_mid", "in_high", "out_low", "out_high"][..]), ("fx_map", &["background"][..])] {
         for parameter in parameters {
             let owner = node(&mut session, definition);
@@ -341,7 +376,8 @@ fn native_channel_parameters_accept_scalar_functions_without_changing_their_bodi
 
             assert_eq!(result.error, None, "{definition}.{parameter}");
 
-            let expected = if definition == "fx_map" { Value::Color([0.25, 0.25, 0.25, 1.0]) } else { Value::Float4([0.25; 4]) };
+            let gray = [0.25, 0.25, 0.25, 1.0];
+            let expected = if definition == "fx_map" { Value::Color(gray) } else { Value::Float4(gray) };
 
             assert_eq!(result.parameters[*parameter], expected);
 
@@ -358,7 +394,7 @@ fn native_channel_parameters_accept_scalar_functions_without_changing_their_bodi
             assert_eq!(saved_function.nodes[0].value, Some(Value::Float(0.25)));
 
             let mut reopened = Session::new(loaded.pkg);
-            reopened.preview_size = Some(16);
+            reopened.graph_mut().unwrap().size = [4; 2];
 
             assert_eq!(reopened.cook().nodes[&reopened_id].parameters[*parameter], expected);
         }
@@ -368,7 +404,7 @@ fn native_channel_parameters_accept_scalar_functions_without_changing_their_bodi
 #[test]
 fn base_functions_inherit_from_the_primary_input_and_bypasses_keep_input_dimensions() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let foreground = node(&mut session, "uniform");
     command(&mut session, "graph.node.base", json!({"id": foreground, "sizeMode": "absolute", "size": [7, 6]}));
     let background = node(&mut session, "uniform");
@@ -400,7 +436,7 @@ fn base_functions_inherit_from_the_primary_input_and_bypasses_keep_input_dimensi
     let cooked = session.cook();
     let image = cooked.image(blend, 0).unwrap();
 
-    assert_eq!((image.width(), image.height()), (16, 16));
+    assert_eq!((image.width(), image.height()), (32, 32));
     assert_eq!(cooked.nodes[&blend].base.size, [32, 32]);
     assert_eq!(cooked.nodes[&output].base.size, [32, 32]);
 }
@@ -426,7 +462,7 @@ fn setting_a_base_literal_keeps_inheritance_and_removes_only_its_driver() {
 #[test]
 fn malformed_literals_do_not_change_a_native_parameter_functions_expected_type() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let owner = node(&mut session, "blur");
     session.graph_mut().unwrap().node_mut(owner).unwrap().params.insert("intensity".into(), Value::Text("invalid".into()));
 
@@ -440,7 +476,7 @@ fn malformed_literals_do_not_change_a_native_parameter_functions_expected_type()
 #[test]
 fn input_value_default_functions_follow_the_selected_value_type() {
     let mut session = new_session();
-    session.preview_size = Some(16);
+    session.graph_mut().unwrap().size = [4; 2];
     let owner = node(&mut session, "input_value");
     session.selection.clear();
     command(&mut session, "graph.node.param", json!({"id": owner, "param": "default", "value": Value::Int2([3, 5])}));

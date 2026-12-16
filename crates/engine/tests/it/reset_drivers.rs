@@ -11,7 +11,7 @@ fn run(s: &mut Session, id: &str, params: Json) -> Json {
 
 fn setup() -> (Session, NodeId) {
     let mut s = new_session();
-    s.preview_size = Some(32);
+    s.graph_mut().unwrap().size = [5; 2];
     let source = run(&mut s, "graph.node.add", json!({"def": "uniform"}))["id"].as_u64().unwrap();
     run(&mut s, "graph.node.param", json!({"id": source, "param": "color", "value": [0.5, 0.5, 0.5, 1.0]}));
     let levels = NodeId(run(&mut s, "graph.node.add", json!({"def": "levels", "connectFrom": {"node": source}}))["id"].as_u64().unwrap());
@@ -83,7 +83,7 @@ fn resetting_all_parameters_removes_drivers_and_restores_default_output() {
     run(&mut s, "edit.redo", json!({}));
     assert!((pixel(&mut s, id) - 0.5).abs() < 1e-5);
     let mut reopened = Session::new(formats::sbs::read_sbs(&formats::sbs::write_sbs(&s.pkg).unwrap(), "test.sbs", &|_| None).unwrap().pkg);
-    reopened.preview_size = Some(32);
+    reopened.graph_mut().unwrap().size = [5; 2];
     let reopened_id = reopened.graph().unwrap().nodes.iter().find(|node| node.def == "levels").unwrap().id;
     assert!((pixel(&mut reopened, reopened_id) - 0.5).abs() < 1e-5);
 }

@@ -240,7 +240,7 @@ fn save_copy_keeps_document_identity_and_reload_is_atomic() {
 }
 
 #[test]
-fn folder_names_and_depth_are_bounded() {
+fn deep_folder_creation_preserves_name_validation() {
     let mut session = Session::new(Package::new("Validation"));
     run(&mut session, "file.new", json!({"name": " Surface ", "template": "empty"}));
     assert_eq!(session.graph().unwrap().name, "Surface");
@@ -250,7 +250,9 @@ fn folder_names_and_depth_are_bounded() {
     }
     let path = std::iter::repeat_n("A", 64).collect::<Vec<_>>().join("/");
     session.pkg.folders.push(path.clone());
-    assert!(execute(&mut session, "folder.create", &json!({"parent": path})).is_err());
+    assert!(execute(&mut session, "folder.create", &json!({"parent": path, "name": "../bad"})).is_err());
+    let created = execute(&mut session, "folder.create", &json!({"parent": path, "name": "Leaf"})).unwrap();
+    assert_eq!(created["folder"], format!("{path}/Leaf"));
 }
 
 #[test]

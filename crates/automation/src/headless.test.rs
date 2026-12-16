@@ -3,6 +3,28 @@ mod end_merge_tests {
     use crate::headless::{Filesystem, Headless, RenderOptions};
     use serde_json::json;
 
+    #[test]
+    fn linked_material_source_opens_as_sbs_with_a_mcraft_name() {
+        use materialcraft_engine::{Session, core::Package, file_cmds};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = Headless::new(Session::new(Package::new("Linked source")), Filesystem::TrustedLocal);
+        source.command_run("file.new", json!({"template": "empty"})).unwrap();
+        source.command_run("graph.node.add", json!({"def": "uniform"})).unwrap();
+        let xml = file_cmds::save_bytes(&source.session).unwrap();
+        let archive = file_cmds::save_files_at(&source.session, "archive.mcraft").unwrap().zip().unwrap();
+
+        for (name, bytes) in [("source.sbs", &xml), ("source.mcraft", &xml), ("archive.mcraft", &archive)] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let mut opened = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);
+            opened.load(path.to_str().unwrap()).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let graph = opened.session.graph().unwrap();
+            assert_eq!(graph.nodes.len(), 1, "{name}");
+            assert_eq!(graph.nodes[0].def, "uniform", "{name}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn trusted_reads_are_bounded_and_regular_files_only() {
@@ -82,4 +104,49 @@ mod end_merge_tests {
         assert_ne!(headless.scene.as_ref().unwrap().1.mesh.positions, first_positions);
         assert!(previous_mesh.upgrade().is_none(), "the previous headless scene must be released");
     }
+}
+
+#[test]
+fn workspace_saves_check_the_resolved_destination_before_creating_files() {
+    use crate::{AuthorizedWorkspace, Headless};
+
+    let assets = std::env::current_exe().unwrap().with_file_name("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let bundled = tempfile::tempdir_in(assets).unwrap();
+    let workspace = AuthorizedWorkspace::new(None, Some(bundled.path())).unwrap();
+    let mut app = Headless::confined(materialcraft_engine::new_session(), workspace);
+    app.command_run("graph.rename", serde_json::json!({"name": "Edited"})).unwrap();
+
+    let error = app.save(Some("nested/copy.sbs")).unwrap_err();
+
+    assert!(error.to_string().contains("read-only"), "{error}");
+    assert!(!bundled.path().join("nested").exists());
+    assert!(app.session.modified);
+    assert!(app.session.path.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_save_preserves_a_bundled_package_symlink() {
+    use crate::{AuthorizedWorkspace, Headless};
+
+    let assets = std::env::current_exe().unwrap().with_file_name("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let bundled = tempfile::tempdir_in(assets).unwrap();
+    let user_library = tempfile::tempdir().unwrap();
+    let original = user_library.path().join("source.mcraft");
+    std::fs::write(&original, b"user package").unwrap();
+    let installed_link = bundled.path().join("source.mcraft");
+    std::os::unix::fs::symlink(&original, &installed_link).unwrap();
+    let workspace = AuthorizedWorkspace::new(None, Some(bundled.path())).unwrap();
+    let mut app = Headless::confined(materialcraft_engine::new_session(), workspace);
+    app.command_run("graph.rename", serde_json::json!({"name": "Edited"})).unwrap();
+
+    let error = app.save(Some("source.mcraft")).unwrap_err();
+
+    assert!(error.to_string().contains("read-only"), "{error}");
+    assert_eq!(std::fs::read_link(installed_link).unwrap(), original);
+    assert_eq!(std::fs::read(original).unwrap(), b"user package");
+    assert!(app.session.modified);
+    assert!(app.session.path.is_none());
 }

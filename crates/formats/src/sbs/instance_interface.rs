@@ -4,18 +4,12 @@ use materialcraft_core::GraphPort;
 use roxmltree::Node;
 use std::{collections::BTreeSet, fmt::Write};
 
-pub(super) const MAX_INPUTS: usize = 4096;
-
 pub(super) fn read(element: Node<'_, '_>) -> Option<Result<Vec<GraphPort>, String>> {
     let interface = child_element(element, "materialcraftInterface")?;
     Some((|| {
         let mut inputs = Vec::new();
         let mut names = BTreeSet::new();
         for port in children_named(interface, "input") {
-            if inputs.len() == MAX_INPUTS {
-                return Err(format!("Graph instance exceeds the {MAX_INPUTS}-input limit"));
-            }
-
             let identifier = child_value(port, "identifier").unwrap_or("");
             if identifier.is_empty() || !names.insert(identifier) {
                 return Err("Invalid or duplicate graph input identifier".into());
@@ -29,10 +23,6 @@ pub(super) fn read(element: Node<'_, '_>) -> Option<Result<Vec<GraphPort>, Strin
 }
 
 pub(super) fn write(out: &mut String, inputs: &[GraphPort]) -> Result<(), String> {
-    if inputs.len() > MAX_INPUTS {
-        return Err(format!("Graph instance exceeds the {MAX_INPUTS}-input limit"));
-    }
-
     // Validate before writing because the XML escaper drops unsupported characters
     let mut names = BTreeSet::new();
     for port in inputs {
@@ -54,7 +44,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interface_rejects_duplicate_malformed_and_excess_inputs() {
+    fn interface_preserves_large_input_lists_and_rejects_malformed_or_duplicate_ports() {
         let parse = |body: &str| {
             let xml = format!("<compInstance><materialcraftInterface>{body}</materialcraftInterface></compInstance>");
             let document = roxmltree::Document::parse(&xml).unwrap();
@@ -65,13 +55,13 @@ mod tests {
         assert!(parse("<input><identifier v=\"a\"/><type v=\"1\"/></input>".repeat(2).as_str()).is_err());
 
         let mut body = String::new();
-        for index in 0..MAX_INPUTS {
+        for index in 0..4097 {
             write!(body, "<input><identifier v=\"p{index}\"/><type v=\"2\"/></input>").unwrap();
         }
 
-        assert_eq!(parse(&body).unwrap().len(), MAX_INPUTS);
+        assert_eq!(parse(&body).unwrap().len(), 4097);
         body.push_str("<input><identifier v=\"extra\"/><type v=\"2\"/></input>");
-        assert!(parse(&body).is_err());
+        assert_eq!(parse(&body).unwrap().last().unwrap().identifier, "extra");
     }
 }
 
@@ -103,8 +93,8 @@ mod writer_tests {
     }
 
     #[test]
-    fn writer_matches_reader_limits_and_refuses_before_appending() {
-        let mut inputs: Vec<_> = (0..MAX_INPUTS).map(|index| GraphPort { identifier: format!("p{index}"), type_code: 2 }).collect();
+    fn writer_round_trips_large_interfaces_and_refuses_invalid_ports_before_appending() {
+        let mut inputs: Vec<_> = (0..4097).map(|index| GraphPort { identifier: format!("p{index}"), type_code: 2 }).collect();
         let mut xml = String::from("<compInstance>");
 
         write(&mut xml, &inputs).unwrap();
@@ -115,8 +105,9 @@ mod writer_tests {
 
         inputs.push(GraphPort { identifier: "extra".into(), type_code: 2 });
         let mut out = String::from("unchanged");
-        assert!(write(&mut out, &inputs).unwrap_err().contains("4096"));
-        assert_eq!(out, "unchanged");
+        write(&mut out, &inputs).unwrap();
+        assert!(out.contains("extra"));
+        let mut out = String::from("unchanged");
 
         inputs.truncate(2);
         inputs[1].identifier = inputs[0].identifier.clone();

@@ -2,46 +2,64 @@
 //! inspect session and UI state, invoke menu items, synthesize mouse and keyboard input and take
 //! screenshots.
 //!
-//! Methods (params as JSON objects):
+//! The transport and the channel are the framework's (`craft_automation`): [`poll`] runs the
+//! requests in the logic phase and [`ui_pass`] issues captures and answers input waiters at the
+//! end of each pass. The framework's methods come first (`ui.click`, `ui.focus`, `ui.move`,
+//! `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop`, `ui.dialog.*`, `ui.screenshot`), then
+//! the app's table below, then the control hooks (`crate::control_hooks`). `ui.click` and `ui.focus` also take the
+//! target forms the earlier app took (`production_target`).
+//!
+//! The app's methods (params as JSON objects):
 //! - `command.run {id, params?}`: run an engine command (programmatic: never opens a dialog).
 //! - `command.list {filter?}`: every command with params docs and enabled state.
 //! - `session.inspect`: package, graph, nodes, wires, parameters, cook results, views, history.
-//! - `ui.inspect`: the UI state (panels, windows, graph camera, node rectangles and ports on screen).
+//! - `ui.inspect {query?, role?, focused?, limit?}`: the on-screen widgets (the framework's
+//!   access tree, filtered by those keys) and the UI state (panels, windows, graph camera, node
+//!   rectangles and ports on screen, the shown toasts, the held unsaved-changes prompt).
 //! - `ui.menu.list` / `ui.menu.invoke {id}`: the menu catalog; behave like a menu click, so behind
 //!   a dialog or prompt an item lists as disabled and invoking it returns an error, except the
 //!   commands [`crate::shell::modality::Modality::allows`] lets through.
-//! - `ui.set {...}`: merge fields into the UI state (e.g. `{"prefs": {"thumbnails": false}}`).
-//! - `ui.input {events}`: synthetic pointer, wheel, key and text input (see [`parse_events`]).
-//! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, base64.
-//! - `ui.screenshot`: PNG of the whole window (replies after the next frame).
+//! - `ui.set {...}`: merge fields into the UI state (e.g. `{"prefs": {"snapToGrid": false}}`).
+//! - `ui.input {events}`: event descriptions run as the framework's input methods (see
+//!   [`parse_events`]); replies once the input is processed.
+//! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, `{base64, png, mime, width, height}` (`png`
+//!   is the original key, the same base64 as `base64`).
 //! - `ui.resize {width, height}`: the window's inner size in points.
+//!
+//! Requests from agents (the ArtCraft Launcher's switch, [`crate::agents`]) also have
+//! `agent.folders` and the file tools' methods (`package.open`, `package.save`, `bitmap.import`,
+//! `outputs.export`, `material.export`), which open and save files only below the agent folders;
+//! host paths, menu items that write the package's own file and UI state that names files are
+//! refused for them, also for the clicks and shortcuts their `ui.input` makes ([`handle_agent`]).
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
-use serde_json::{Value, json};
+use craft_automation::control::Reply;
+use craft_automation::synthetic::{self, Click, KeyPress, Move, Release, Wheel};
+use craft_automation::{access, dialogs, screenshot};
+use craft_theme::variant::Tone;
+use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
+use craft_ui::runtime::egui::access::{AccessTree, Declared, NodeKey, name};
+use craft_ui::runtime::env::WindowKey;
+use craft_ui::runtime::motion;
+use craft_ui::runtime::windows::WindowHost;
+use craft_ui::shell::WindowDialogs;
+use egui::{Pos2, ViewportId, pos2, vec2};
+use serde_json::{Map, Value, json};
 
 use crate::MaterialCraftApp;
 
-pub struct ControlRequest {
-    pub method: String,
-    pub params: Value,
-    pub reply: Sender<Value>,
-}
+/// Why `ui.screenshot {path}` is refused: the desktop app takes no automation root, so it has no folder it may
+/// write a capture to; captures come back inline.
+const NO_WRITE_ROOT: &str = "ui.screenshot writes no file: this app has no automation write root";
 
-impl ControlRequest {
-    pub fn new(method: String, params: Value) -> (ControlRequest, Receiver<Value>) {
-        let (tx, rx) = channel();
-        (ControlRequest { method, params, reply: tx }, rx)
-    }
-}
+/// The `ui.inspect` keys the framework's widget listing reads ([`access::inspect`] refuses any other).
+const WIDGET_FILTERS: [&str; 4] = ["query", "role", "focused", "limit"];
 
-/// One frame's worth of synthetic input (modifiers ride on each event).
-#[derive(Clone, Debug, Default)]
-pub struct Scripted {
-    pub events: Vec<Event>,
-}
+/// The next `ui.screenshot` token: each pending capture needs its own.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 fn ok(v: Value) -> Value {
     json!({ "ok": true, "result": v })
@@ -51,57 +69,451 @@ fn err(e: impl std::fmt::Display) -> Value {
     json!({ "ok": false, "error": e.to_string() })
 }
 
+/// The logic phase of the control channel: collects finished screenshots and runs every request the channel
+/// holds. The logic phase runs once per frame, before its passes, so a frame that runs a second pass takes no
+/// request twice.
 pub fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let Some(rx) = app.control.as_ref() else { return };
-    let reqs: Vec<ControlRequest> = rx.try_iter().collect();
-    for r in reqs {
-        if r.method == "ui.screenshot" {
-            // Captured from the UI pass (`request_screenshots`), where viewport commands land
-            app.pending_screenshots.push(r.reply);
-            ctx.request_repaint();
-            continue;
+    let host = WindowHost::of(ctx);
+    let settle = screenshot::settle_ms(ctx.global_style().animation_time);
+    let mut ran = false;
+    if let Some(mut channel) = app.control.take() {
+        // The app has one window and no document identity a capture could be attributed to.
+        channel.captures.note_windows(&host, None);
+        let finished = channel.captures.drain(motion::now(), None);
+        channel.finish_captures(finished, &mut refuse_write);
+        while let Some(request) = channel.next_request() {
+            let reply = dispatch(app, ctx, &host, &request.method, &request.params);
+            channel.settle(request, reply, None, settle);
+            ran = true;
         }
-
-        let reply = handle(app, ctx, &r.method, &r.params);
-        let _ = r.reply.send(reply);
+        app.control = Some(channel);
+    }
+    // The agent link's server (the ArtCraft Launcher's switch) feeds the same methods, held to the agent folders, also
+    // in a window started without `--control`
+    ran |= poll_agents(app, ctx, &host, settle);
+    if ran {
         ctx.request_repaint();
     }
 }
 
-/// Ask for one window capture answering every pending `ui.screenshot` (call from the UI pass).
-pub fn request_screenshots(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    if app.pending_screenshots.is_empty() {
-        return;
+/// The UI phase of the control channel, at the end of each pass's UI: counts the pass toward screenshot settling,
+/// issues the captures that are due, and answers the input waiters whose input the pass consumed. A pass egui runs
+/// again counts nothing toward settling, as its picture never shows; the input waiters are polled on every pass,
+/// as the framework reads which pass consumed the input from the host.
+pub(crate) fn ui_pass(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    let host = WindowHost::of(ctx);
+    if let Some(channel) = app.control.as_mut() {
+        channel_pass(channel, ctx, &host);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(channel) = app.agents.as_mut().and_then(crate::agents::Agents::channel_mut) {
+        channel_pass(channel, ctx, &host);
+    }
+}
 
-    let replies = std::mem::take(&mut app.pending_screenshots);
-    let repaint = ctx.clone();
-    let callback = egui::ScreenshotCallback::new(move |img| {
-        let answer = encode_png(img.size[0] as u32, img.size[1] as u32, img.pixels.iter().flat_map(|c| c.to_array()).collect())
-            .map(|(w, h, png)| ok(json!({ "width": w, "height": h, "png": base64::engine::general_purpose::STANDARD.encode(png) })))
-            .unwrap_or_else(|| err("could not encode the screenshot"));
-        for r in &replies {
-            let _ = r.send(answer.clone());
+/// [`ui_pass`] for one channel.
+fn channel_pass(channel: &mut craft_automation::ControlChannel, ctx: &egui::Context, host: &WindowHost) {
+    if !craft_ui::runtime::frame::will_rerun(ctx) {
+        channel.captures.note_pass();
+        let expired = channel.captures.issue(host, motion::now(), None);
+        channel.finish_captures(expired, &mut refuse_write);
+    }
+    channel.poll_input(host);
+    // An issued capture arrives with a later frame, so the app keeps painting until every capture is answered.
+    if channel.captures.any_unissued() || channel.captures.any_pending() {
+        ctx.request_repaint();
+    }
+}
+
+/// The agent link's requests of this frame, each run under the agent folders' rules ([`dispatch_agent`]); whether
+/// any ran.
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_agents(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, settle: f64) -> bool {
+    let Some(agents) = app.agents.as_mut() else { return false };
+    agents.sync(ctx);
+    // Without a scope nothing an agent sends may run.
+    let Some((mut channel, scope)) = agents.take_channel() else { return false };
+    channel.captures.note_windows(host, None);
+    let finished = channel.captures.drain(motion::now(), None);
+    channel.finish_captures(finished, &mut refuse_write);
+    let mut ran = false;
+    while let Some(mut request) = channel.next_request() {
+        let reply = dispatch_agent(app, ctx, host, &mut request, &scope);
+        channel.settle(request, reply, None, settle);
+        ran = true;
+    }
+    if let Some(agents) = app.agents.as_mut() {
+        agents.put_channel(channel);
+    }
+    ran
+}
+
+#[cfg(target_arch = "wasm32")]
+fn poll_agents(_: &mut MaterialCraftApp, _: &egui::Context, _: &WindowHost, _: f64) -> bool {
+    false
+}
+
+/// An agent's request through the agent link: the agent folders' file tools and the window's methods, with what could
+/// reach files outside the agent folders refused ([`handle_agent`]). The input it queues runs as agent-driven
+/// ([`MaterialCraftApp::agent_driven`]) until it has all run, and its window captures are fitted to what the agent
+/// link's server sends.
+#[cfg(not(target_arch = "wasm32"))]
+fn dispatch_agent(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    host: &WindowHost,
+    request: &mut craft_automation::ControlRequest,
+    scope: &crate::agents::AgentScope,
+) -> Reply {
+    let (method, params) = (request.method.clone(), request.params.clone());
+    if let Some(reply) = agent_only(app, &method, &params, scope) {
+        return Reply::Done(reply);
+    }
+    app.agent_request = true;
+    let reply = dispatch(app, ctx, host, &method, &params);
+    app.agent_request = false;
+    match reply {
+        Reply::AfterInput => app.agent_input = true,
+        Reply::Screenshot { .. } => request.reply = fitted_replies(request.reply.clone()),
+        // A view's capture is answered at once, at the view's own size
+        Reply::Done(answer) if method == "view.screenshot" => return Reply::Done(fit_capture(answer)),
+        _ => {}
+    }
+    reply
+}
+
+/// The reply channel a window capture for an agent answers through: the capture comes back downscaled to the side an
+/// agent's reply may have (the agent link's server sends at most 8 MiB per reply) before it reaches `reply`.
+#[cfg(not(target_arch = "wasm32"))]
+fn fitted_replies(reply: std::sync::mpsc::Sender<Value>) -> std::sync::mpsc::Sender<Value> {
+    let (fitted, answers) = std::sync::mpsc::channel::<Value>();
+    // The capture answers once, from a later frame; the thread ends with that answer or when the capture is dropped.
+    std::thread::spawn(move || {
+        if let Ok(answer) = answers.recv() {
+            let _ = reply.send(fit_capture(answer));
         }
-
-        repaint.request_repaint();
     });
-    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
-    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-    ctx.request_repaint();
+    fitted
 }
 
-pub(crate) fn encode_png(w: u32, h: u32, rgba: Vec<u8>) -> Option<(u32, u32, Vec<u8>)> {
-    let img = image::RgbaImage::from_raw(w, h, rgba)?;
-    let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
-    Some((w, h, png))
+/// An inline PNG reply (`result.base64`, `width`, `height`) downscaled to [`materialcraft_automation::budgets::MAX_PNG_SIDE`].
+#[cfg(not(target_arch = "wasm32"))]
+fn fit_capture(mut answer: Value) -> Value {
+    use materialcraft_automation::budgets::{MAX_PNG_SIDE, fit_png};
+    let Some(png) = answer.pointer("/result/base64").and_then(Value::as_str).and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()) else {
+        return answer;
+    };
+    match fit_png(png, MAX_PNG_SIDE) {
+        Ok(png) => {
+            // The size from the refit PNG's header (IHDR: width and height, big-endian, at bytes 16 and 20)
+            let at = |i: usize| png.get(i..i + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+            let result = &mut answer["result"];
+            if let (Some(w), Some(h)) = (at(16), at(20)) {
+                result["width"] = json!(w);
+                result["height"] = json!(h);
+            }
+            let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+            // `view.screenshot` also carries the same picture under its original `png` key
+            if result.get("png").is_some() {
+                result["png"] = json!(encoded);
+            }
+            result["base64"] = json!(encoded);
+            answer
+        }
+        Err(e) => err(e),
+    }
 }
 
-/// Feed the next frame of scripted input to egui (from `eframe::App::raw_input_hook`).
-pub fn feed_input(app: &mut MaterialCraftApp, raw: &mut egui::RawInput) {
-    if let Some(step) = app.input_queue.pop_front() {
-        raw.events.extend(step.events);
+/// The file tools' methods: an agent opens and saves files only below its agent folders.
+#[cfg(not(target_arch = "wasm32"))]
+const AGENT_FILE_METHODS: [&str; 5] = ["package.open", "package.save", "bitmap.import", "outputs.export", "material.export"];
+
+/// Menu items that write a package's own file, or hand it to another program, without asking where.
+#[cfg(not(target_arch = "wasm32"))]
+const WRITES_OWN_FILE: [&str; 3] = ["file.save", "file.saveAll", "file.sendToTextureCraft"];
+
+/// UI state that names files and folders on this computer (the recent list, the Export window's
+/// destinations): an agent's `ui.set` may not change it.
+#[cfg(not(target_arch = "wasm32"))]
+const NAMES_FILES: [&str; 3] = ["recent", "export", "exportDraft"];
+
+/// What only an agent's request has, or is refused: the agent folders, the file tools, and the refusals of what could
+/// reach files outside the agent folders. `None` for a request the window's methods take as they take the person's.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_only(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Option<Value> {
+    let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+    let refused = match method {
+        materialcraft_automation::agents::FOLDERS_METHOD => return Some(ok(materialcraft_automation::agents::folders_answer(&scope.folders))),
+        m if AGENT_FILE_METHODS.contains(&m) => return Some(agent_files(app, m, params, scope).map_or_else(err, ok)),
+        "command.run" => materialcraft_automation::workspace::authorize_command(id, params.get("params").unwrap_or(&Value::Null)).err().map(|e| e.to_string()),
+        "ui.menu.invoke" if WRITES_OWN_FILE.contains(&id) => Some(format!(
+            "`{id}` writes a package's own file, which may be outside the agent folders: use package_save with a path relative to the write folder (agent_folders)"
+        )),
+        "ui.set" => NAMES_FILES.iter().find(|key| params.get(**key).is_some()).map(|key| {
+            format!("agents can't set `{key}`: it names files and folders on this computer; use the file tools with paths relative to the agent folders (agent_folders)")
+        }),
+        _ => None,
+    };
+    refused.map(err)
+}
+
+/// An agent's request to the app's methods: what [`agent_only`] answers, else [`handle`] run as agent-driven. The
+/// input methods and window captures go through the agent link's channel instead ([`dispatch_agent`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn handle_agent(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Value {
+    if let Some(reply) = agent_only(app, method, params, scope) {
+        return reply;
+    }
+    app.agent_request = true;
+    let mut reply = handle(app, ctx, method, params);
+    app.agent_request = false;
+    if method == "view.screenshot" {
+        reply = fit_capture(reply);
+    }
+    reply
+}
+
+/// A file tool's method on the window's package, with file access only below the agent folders: the
+/// headless session's own code ([`materialcraft_automation::Headless`]) runs on the window's session
+/// for this one request.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Result<Value, String> {
+    let mut params = params.clone();
+    let rel = |folder: Option<&std::path::Path>, path: &str| relative_in(folder, std::path::Path::new(path));
+    match method {
+        // The package's own file, when it is in the write folder
+        "package.save" if params.get("path").is_none_or(Value::is_null) => {
+            let own = app.session.path.clone().ok_or("the package has no file yet: give `path`, relative to the write folder (agent_folders)")?;
+            let inside = rel(scope.write_folder(), &own)
+                .ok_or("the package's own file is outside the folder agents can save to: give `path`, relative to the write folder (agent_folders)")?;
+            params["path"] = json!(inside);
+        }
+        // As File > Save As does: a file another open package uses is not written over
+        "package.save" => {
+            if let (Some(folder), Some(path)) = (scope.write_folder(), params.get("path").and_then(Value::as_str))
+                && let Ok(relative) = materialcraft_automation::workspace::relative_path(&materialcraft_engine::file_cmds::package_path(path))
+                && another_package_uses(app, &folder.join(relative))
+            {
+                return Err("another open package already uses this file: save to another name".into());
+            }
+        }
+        // A package the window already has open from the read folder is brought forward, not opened twice
+        "package.open" => {
+            // Only a path the workspace accepts (relative, inside the read folder) may name an open package; any other goes
+            // to the confined open below, which refuses it
+            if let (Some(folder), Some(path)) = (scope.read_folder(), params.get("path").and_then(Value::as_str))
+                && let Ok(relative) = materialcraft_automation::workspace::relative_path(path)
+            {
+                let full = folder.join(relative).display().to_string();
+                if let Some((document, ..)) = app.session.open_packages().into_iter().find(|entry| entry.2 == Some(full.as_str())) {
+                    app.session.activate_document(document).map_err(|e| e.to_string())?;
+                    return Ok(materialcraft_engine::inspect::session(&app.session, None));
+                }
+            }
+        }
+        _ => {}
+    }
+    // What the person typed into a graph or folder field that still has focus belongs in what the agent saves
+    crate::edit_commit::flush_pending_text(app);
+    let spare = app.agent_spare.take().unwrap_or_else(|| materialcraft_engine::Session::new(Default::default()));
+    let session = std::mem::replace(&mut app.session, spare);
+    let mut headless = materialcraft_automation::Headless::confined(session, scope.workspace.clone());
+    let result = headless.handle(method, &params);
+    app.agent_spare = Some(std::mem::replace(&mut app.session, headless.into_session()));
+    // Workspace paths are relative; the window keeps the file's real path, so Save and the title
+    // name the file the agent opened or saved
+    let folder = if method == "package.save" { scope.write_folder() } else { scope.read_folder() };
+    if let (Some(folder), Some(path)) = (folder, app.session.path.clone().filter(|p| std::path::Path::new(p).is_relative())) {
+        app.session.path = Some(folder.join(path).display().to_string());
+    }
+    let result = result.map_err(|e| e.to_string())?;
+    match method {
+        "package.open" => {
+            app.ui.frame_all = true;
+            app.toast(format!("{} {}", crate::i18n::tr("An AI agent opened"), app.session.path.clone().unwrap_or_default()), false);
+            crate::windows::after_open(app);
+        }
+        "package.save" => app.toast(format!("{} {}", crate::i18n::tr("An AI agent saved"), app.session.path.clone().unwrap_or_default()), false),
+        _ => {}
+    }
+    // The views and thumbnails follow what the agent opened or imported
+    if matches!(method, "package.open" | "bitmap.import") {
+        app.session.dirty = true;
+    }
+    Ok(result)
+}
+
+/// Whether an open package other than the active one has its file at `destination`.
+#[cfg(not(target_arch = "wasm32"))]
+fn another_package_uses(app: &MaterialCraftApp, destination: &std::path::Path) -> bool {
+    let same = |path: &str| {
+        let path = std::path::Path::new(path);
+        path == destination || std::fs::canonicalize(path).is_ok_and(|a| std::fs::canonicalize(destination).is_ok_and(|b| a == b))
+    };
+    app.session.open_packages().into_iter().any(|entry| entry.0 != app.session.document_id && entry.2.is_some_and(same))
+}
+
+/// `path` relative to `folder` with forward slashes, when it lies below it.
+#[cfg(not(target_arch = "wasm32"))]
+fn relative_in(folder: Option<&std::path::Path>, path: &std::path::Path) -> Option<String> {
+    let rel = path.strip_prefix(folder?).ok()?;
+    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Agents in the open window: where the link stands (`port`, `launchFlags`, `problem`), the suite's
+/// `AI-MCP` flag and whether agents may use the window now (the launcher's switch, or Let AI agents use this window
+/// without the flag); `null` without a link.
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_state(app: &MaterialCraftApp) -> Value {
+    app.agents.as_ref().map_or(Value::Null, crate::agents::Agents::inspect)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agents_state(_: &MaterialCraftApp) -> Value {
+    Value::Null
+}
+
+/// The app's file authority for captures: it has no automation root, so every write is refused.
+fn refuse_write(_path: &str, _png: &[u8]) -> Result<(), String> {
+    Err(NO_WRITE_ROOT.to_owned())
+}
+
+/// The reply to one request: the framework's screenshot, input and dialog methods, `ui.input`, the app's table,
+/// then the control hooks.
+fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, method: &str, params: &Value) -> Reply {
+    // No canvas maps document points yet: a request in document coordinates is refused (`synthetic::NO_DOCUMENT`).
+    let documents = |_: usize, _: Pos2| -> Option<Pos2> { None };
+    match method {
+        "ui.screenshot" => return screenshot_request(params),
+        "ui.input" => {
+            let Some(list) = params.get("events").and_then(Value::as_array) else {
+                return Reply::from_result(Err("`events` (an array) is required".into()));
+            };
+            let queued = parse_events(list).and_then(|calls| {
+                // Every call was checked as the framework reads it, so none is refused part way.
+                calls.iter().try_for_each(|(method, params)| {
+                    synthetic::input_method(method, params, host, ViewportId::ROOT, &documents)
+                        .unwrap_or_else(|| Err(format!("`{method}` is not an input method")))
+                })
+            });
+            return after_input(queued);
+        }
+        _ => {}
+    }
+    let read_as_production;
+    let params = if matches!(method, "ui.click" | "ui.focus") {
+        match production_target(method, params, host) {
+            Ok(read) => read_as_production = read,
+            Err(e) => return Reply::from_result(Err(e)),
+        }
+        &read_as_production
+    } else {
+        params
+    };
+    if let Some(queued) = synthetic::input_method(method, params, host, ViewportId::ROOT, &documents) {
+        return after_input(queued);
+    }
+    if let Some(result) = WindowDialogs::of(ctx, &WindowKey::main()).with(|dialog_host| dialogs::dialog_method(dialog_host, ctx, method, params)) {
+        return Reply::from_result(result);
+    }
+    if let Some(reply) = app_method(app, ctx, method, params) {
+        return Reply::Done(reply);
+    }
+    crate::control_hooks::handle(app, ctx, method, params).unwrap_or_else(|| Reply::Done(err(format!("unknown method `{method}`"))))
+}
+
+/// `ui.click` and `ui.focus` params as the framework reads them, from the target forms the production app took:
+/// `{label|id, index?}`, also wrapped in `target`. A label the framework's own lookup takes as it is stays a label.
+/// Otherwise the label names the `index`th widget (default the first) in reading order, as production picked it: the
+/// enabled widgets that take the action, else any widget with that name, else with that description, else one an open
+/// modal hides. A click then presses the pointer at its centre, as production's click did; a focus names its id.
+fn production_target(method: &str, params: &Value, host: &WindowHost) -> Result<Value, String> {
+    let Some(mut p) = params.as_object().cloned() else { return Ok(params.clone()) };
+    if let Some(Value::Object(target)) = p.get("target").cloned() {
+        p.remove("target");
+        p.extend(target);
+    }
+    let index = match p.remove("index") {
+        None => None,
+        Some(index) => Some(index.as_u64().ok_or("`index` must be a whole number")? as usize),
+    };
+    let (Some(label), Some(tree)) = (p.get("label").and_then(Value::as_str).map(str::to_owned), host.access_tree_view(ViewportId::ROOT)) else {
+        return Ok(Value::Object(p));
+    };
+    let label = label.as_str();
+    let action = if method == "ui.click" { Declared::Click } else { Declared::Focus };
+    if index.is_none() && access::resolve(&tree, &access::NodeTarget::Label(label.to_owned()), action).is_ok() {
+        return Ok(Value::Object(p));
+    }
+    let Some(key) = labelled(&tree, label, action, index.is_some()).get(index.unwrap_or(0)).copied() else {
+        // No widget has that name at all: the framework's lookup says so in its own words.
+        return match index {
+            Some(index) => Err(format!("no widget labelled {label:?} at index {index}")),
+            None => Ok(Value::Object(p)),
+        };
+    };
+    p.remove("label");
+    if method == "ui.focus" {
+        p.insert("id".into(), json!(key.raw().to_string()));
+    } else {
+        let centre = tree.bounds_of(key).ok_or_else(|| format!("the widget labelled {label:?} has no place on the screen"))?.center();
+        p.insert("x".into(), json!(centre.x));
+        p.insert("y".into(), json!(centre.y));
+    }
+    Ok(Value::Object(p))
+}
+
+/// The widgets named `label` (ignoring case and surrounding space) in reading order. `counted` (a request with an
+/// `index`): every one the tree has, shown or behind an open modal, as production's tree listed them. Otherwise the
+/// first group that has any: the shown, enabled ones that take `action`; any shown one; the shown ones it describes;
+/// the shown ones that take `action` and whose name holds it (a card whose name joins its description); the ones an
+/// open modal hides.
+fn labelled(tree: &AccessTree, label: &str, action: Declared, counted: bool) -> Vec<NodeKey> {
+    let plain = |text: &str| {
+        let text = text.trim();
+        text.strip_suffix(':').unwrap_or(text).trim().to_lowercase()
+    };
+    let label = plain(label);
+    let reported: HashSet<NodeKey> = tree.keys().into_iter().collect();
+    let (mut order, mut walked) = (Vec::new(), HashSet::new());
+    let mut pending: Vec<NodeKey> = tree.root_key().into_iter().collect();
+    while let Some(key) = pending.pop() {
+        if walked.insert(key) {
+            order.push(key);
+            pending.extend(tree.children_of(key).into_iter().rev());
+        }
+    }
+    let is = |text: Option<&str>| text.is_some_and(|text| plain(text) == label);
+    if counted {
+        return order.into_iter().filter(|key| is(name(tree, *key))).collect();
+    }
+    let named = |key: NodeKey| reported.contains(&key) && is(name(tree, key));
+    let takes = |key: NodeKey| reported.contains(&key) && !tree.is_disabled_key(key) && tree.declares_key(key, action);
+    let groups: [&dyn Fn(NodeKey) -> bool; 5] = [
+        &|key| named(key) && takes(key),
+        &named,
+        &|key| reported.contains(&key) && is(tree.description_of(key)),
+        &|key| takes(key) && name(tree, key).is_some_and(|name| plain(name).contains(&label)),
+        &|key| !reported.contains(&key) && is(name(tree, key)),
+    ];
+    groups.iter().map(|wanted| order.iter().copied().filter(|key| wanted(*key)).collect::<Vec<_>>()).find(|found| !found.is_empty()).unwrap_or_default()
+}
+
+/// The reply to queued input: once the app has processed it, or the error that queued none.
+fn after_input(queued: Result<(), String>) -> Reply {
+    match queued {
+        Ok(()) => Reply::AfterInput,
+        Err(e) => Reply::from_result(Err(e)),
+    }
+}
+
+/// `ui.screenshot {region?}`: the main window, answered inline once the capture settles.
+fn screenshot_request(params: &Value) -> Reply {
+    match screenshot::ScreenshotParams::from_params(params) {
+        Ok(capture) if capture.path.is_some() => Reply::from_result(Err(NO_WRITE_ROOT.to_owned())),
+        Ok(capture) => Reply::screenshot(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed), capture, ViewportId::ROOT),
+        Err(e) => Reply::from_result(Err(e)),
     }
 }
 
@@ -111,110 +523,111 @@ fn point(v: &Value, key: &str) -> Option<Pos2> {
     (x.is_finite() && y.is_finite()).then(|| pos2(x, y))
 }
 
-fn button(v: &Value) -> PointerButton {
+/// The framework's name for the event's `button`.
+fn button(v: &Value) -> &'static str {
     match v.get("button").and_then(Value::as_str) {
-        Some("right" | "secondary") => PointerButton::Secondary,
-        Some("middle") => PointerButton::Middle,
-        _ => PointerButton::Primary,
+        Some("right" | "secondary") => "right",
+        Some("middle") => "middle",
+        _ => "left",
     }
 }
 
-fn modifiers(v: &Value) -> Modifiers {
-    let mut m = Modifiers::NONE;
+/// The framework's modifier flags for the event's `modifiers` names.
+fn modifiers(v: &Value) -> Value {
+    let mut m = Map::new();
     for k in v.get("modifiers").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-        match k.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => {
-                // A shortcut's Ctrl is Command on macOS, where the real Control key is a different chord
-                m.ctrl = !cfg!(target_os = "macos");
-                m.command = true;
-            }
-            "shift" => m.shift = true,
-            "alt" | "option" => m.alt = true,
-            "cmd" | "command" | "meta" => {
-                m.mac_cmd = cfg!(target_os = "macos");
-                m.command = true;
-            }
-            _ => {}
-        }
+        let flag = match k.to_ascii_lowercase().as_str() {
+            // A shortcut's Ctrl is Command on macOS, where the real Control key is a different chord; the
+            // framework's `command` is Command on macOS and Ctrl elsewhere
+            "ctrl" | "control" | "cmd" | "command" | "meta" => "command",
+            "shift" => "shift",
+            "alt" | "option" => "alt",
+            _ => continue,
+        };
+        m.insert(flag.into(), Value::Bool(true));
     }
-    m
+    Value::Object(m)
 }
 
-/// Frames of input for a list of event descriptions. Each press, release and move lands on its
-/// own frame, so egui sees real clicks and drags.
-pub fn parse_events(list: &[Value]) -> Result<Vec<Scripted>, String> {
-    const MAX_INPUT_FRAMES: usize = 10_000;
-    let mut frames = Vec::new();
-    let frame = |events: Vec<Event>, _modifiers: Modifiers| Scripted { events };
+/// Checks `params` as the framework's input method `method` reads them.
+fn check_input(method: &str, params: &Value) -> Result<(), String> {
+    match method {
+        "ui.click" => Click::from_params(params).map(drop),
+        "ui.move" => Move::from_params(params).map(drop),
+        "ui.wheel" => Wheel::from_params(params).map(drop),
+        "ui.key" => KeyPress::from_params(params).map(drop),
+        "ui.release" => Release::from_params(params).map(drop),
+        // `ui.type` takes any string, which the event's `text` already is.
+        _ => Ok(()),
+    }
+}
+
+/// The framework input calls (method and params) a list of event descriptions equals, in order: `move` is a
+/// `ui.move`, `down` a held `ui.click` and `up` a `ui.release`, `click` a `ui.click` and `doubleClick` two, `drag`
+/// a held press, `steps` moves and a release, `scroll` a `ui.wheel`, `key` a `ui.key` and `text` a `ui.type`. Each
+/// call is checked as the framework reads it, so a bad event refuses the whole list before any input is queued.
+pub fn parse_events(list: &[Value]) -> Result<Vec<(String, Value)>, String> {
+    const MAX_INPUT_CALLS: usize = 10_000;
+    let mut calls = Vec::new();
     for (i, e) in list.iter().enumerate() {
         let ty = e.get("type").and_then(Value::as_str).ok_or(format!("event {i}: `type` is required"))?;
         let mods = modifiers(e);
         let need = |k: &str| point(e, k).ok_or(format!("event {i} ({ty}): `{k}` [x, y] is required"));
-        match ty {
-            "move" => frames.push(frame(vec![Event::PointerMoved(need("pos")?)], mods)),
-            "down" | "up" => {
+        let event: Vec<(&str, Value)> = match ty {
+            "move" => {
                 let pos = need("pos")?;
-                frames
-                    .push(frame(vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: button(e), pressed: ty == "down", modifiers: mods }], mods));
+                vec![("ui.move", json!({"x": pos.x, "y": pos.y, "modifiers": mods}))]
+            }
+            "down" => {
+                let pos = need("pos")?;
+                vec![("ui.click", json!({"x": pos.x, "y": pos.y, "button": button(e), "hold": true, "modifiers": mods}))]
+            }
+            "up" => {
+                let pos = need("pos")?;
+                vec![("ui.release", json!({"x": pos.x, "y": pos.y, "button": button(e)}))]
             }
             "click" | "doubleClick" => {
                 let pos = need("pos")?;
-                let b = button(e);
                 let times = if ty == "click" { 1 } else { 2 };
-                frames.push(frame(vec![Event::PointerMoved(pos)], mods));
-                for _ in 0..times {
-                    frames.push(frame(vec![Event::PointerButton { pos, button: b, pressed: true, modifiers: mods }], mods));
-                    frames.push(frame(vec![Event::PointerButton { pos, button: b, pressed: false, modifiers: mods }], mods));
-                }
+                vec![("ui.click", json!({"x": pos.x, "y": pos.y, "button": button(e), "modifiers": mods})); times]
             }
             "drag" => {
                 let (from, to) = (need("from")?, need("to")?);
-                let b = button(e);
                 let steps = e.get("steps").and_then(Value::as_u64).unwrap_or(8).clamp(1, 120) as usize;
-                frames.push(frame(vec![Event::PointerMoved(from)], mods));
-                frames.push(frame(vec![Event::PointerButton { pos: from, button: b, pressed: true, modifiers: mods }], mods));
+                let mut drag = vec![("ui.click", json!({"x": from.x, "y": from.y, "button": button(e), "hold": true, "modifiers": mods}))];
                 for s in 1..=steps {
-                    let t = s as f32 / steps as f32;
-                    frames.push(frame(vec![Event::PointerMoved(from + (to - from) * t)], mods));
+                    let at = from + (to - from) * (s as f32 / steps as f32);
+                    drag.push(("ui.move", json!({"x": at.x, "y": at.y, "modifiers": mods})));
                 }
-                frames.push(frame(vec![Event::PointerButton { pos: to, button: b, pressed: false, modifiers: mods }], mods));
+                drag.push(("ui.release", json!({"x": to.x, "y": to.y, "button": button(e)})));
+                drag
             }
             "scroll" => {
                 let pos = need("pos")?;
                 let d = point(e, "delta").unwrap_or(pos2(0.0, -120.0));
-                frames.push(frame(
-                    vec![
-                        Event::PointerMoved(pos),
-                        Event::MouseWheel {
-                            unit: egui::MouseWheelUnit::Point,
-                            delta: vec2(d.x, d.y),
-                            phase: egui::TouchPhase::Move,
-                            source: egui::MouseWheelSource::Unknown,
-                            modifiers: mods,
-                        },
-                    ],
-                    mods,
-                ));
+                vec![("ui.wheel", json!({"x": pos.x, "y": pos.y, "dx": d.x, "dy": d.y, "modifiers": mods}))]
             }
             "key" => {
                 let name = e.get("key").and_then(Value::as_str).ok_or(format!("event {i} (key): `key` is required"))?;
-                let key = Key::from_name(name).ok_or(format!("event {i}: unknown key `{name}`"))?;
-                frames.push(frame(vec![Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: mods }], mods));
-                frames.push(frame(vec![Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers: mods }], mods));
+                vec![("ui.key", json!({"key": name, "modifiers": mods}))]
             }
             "text" => {
                 let t = e.get("text").and_then(Value::as_str).ok_or(format!("event {i} (text): `text` is required"))?;
-                frames.push(frame(vec![Event::Text(t.to_string())], mods));
+                vec![("ui.type", json!({"text": t}))]
             }
             other => return Err(format!("event {i}: unknown type `{other}`")),
+        };
+        for (method, params) in event {
+            check_input(method, &params).map_err(|e| format!("event {i} ({ty}): {e}"))?;
+            calls.push((method.to_owned(), params));
         }
 
-        if frames.len() > MAX_INPUT_FRAMES {
+        if calls.len() > MAX_INPUT_CALLS {
             return Err("too many input events".into());
         }
     }
 
-    Ok(frames)
+    Ok(calls)
 }
 
 /// Recursive JSON merge: objects merge key by key, anything else in `patch` replaces `dst`.
@@ -234,18 +647,25 @@ fn merge_json(dst: &mut Value, patch: &Value) {
     }
 }
 
+/// Runs one method of the app's table and returns its `{ok, result}` or `{ok, error}` reply; a method the table
+/// does not have is an error. A panic inside the method is an error reply and resets the cook state.
 pub fn handle(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p: &Value) -> Value {
+    app_method(app, ctx, method, p).unwrap_or_else(|| err(format!("unknown method `{method}`")))
+}
+
+/// [`handle`]'s table behind the panic guard; `None` for a method it does not have.
+fn app_method(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p: &Value) -> Option<Value> {
     match crate::cook::guard("control request", || Ok(handle_inner(app, ctx, method, p))) {
         Ok(v) => v,
         Err(e) => {
             app.session.dirty = false;
-            err(e)
+            Some(err(e))
         }
     }
 }
 
-fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p: &Value) -> Value {
-    match method {
+fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p: &Value) -> Option<Value> {
+    Some(match method {
         "ping" => ok(json!("pong")),
         "ui.resize" => {
             let size = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| v.clamp(640.0, 7680.0) as f32);
@@ -259,10 +679,12 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }
         }
         "command.run" => {
-            let Some(id) = p.get("id").and_then(Value::as_str) else { return err("`id` is required") };
+            let Some(id) = p.get("id").and_then(Value::as_str) else { return Some(err("`id` is required")) };
             let params = p.get("params").cloned().unwrap_or(Value::Null);
+            // As for the window's own commands: held field text reaches its target before the agent's command moves it
+            crate::edit_commit::flush_pending_text(app);
             if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.2d.copyImage") {
-                return displayed_command(app, ctx, id, &params);
+                return Some(displayed_command(app, ctx, id, &params));
             }
 
             match crate::cook::guard("command request", || {
@@ -297,99 +719,162 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 }
             }
         }
-        "ui.inspect" => {
-            let rect = |r: egui::Rect| json!([r.min.x, r.min.y, r.width(), r.height()]);
-            let target = crate::graph::editor_target::EditorTarget::resolve(app);
-            let (view, nodes, ports) = (app.graph.view, &app.graph.rects, &app.graph.ports);
-            ok(json!({
-                "state": app.ui,
-                "graphView": rect(view),
-                "selection": app.session.selection,
-                "inspectedNode": app.graph.inspected_node,
-                "inspectedGraph": app.inspected_graph.map(|target| json!({"document": target.document, "graph": target.graph})),
-                "inspectedFolder": app.inspected_folder.as_ref().map(|(document, path)| json!({"document": document, "folder": path})),
-                "subgraph": match target {
-                    crate::graph::editor_target::EditorTarget::Function => app.function_editor.as_ref()
-                        .map(|editor| json!({"kind": "function", "graph": app.session.graph, "node": editor.node, "target": editor.command_target(), "selection": editor.selection, "selectedWires": editor.selected_wires, "inspectedNode": editor.inspected_node})),
-                    crate::graph::editor_target::EditorTarget::Pattern => app.pattern_editor.as_ref()
-                        .map(|editor| json!({"kind": "pattern", "graph": editor.graph, "node": editor.node.0, "selection": editor.selection, "selectedWires": editor.selected_wires, "inspectedNode": editor.inspected_node})),
-                    crate::graph::editor_target::EditorTarget::Material => None,
-                },
-                "annotationSelection": app.session.annotation_selection,
-                "annotationTarget": app.session.annotation_target,
-                "pins": app.graph.pins.iter().map(|(id, bounds)| json!({"id": id, "rect": rect(*bounds)})).collect::<Vec<_>>(),
-                "frames": app.graph.frames.iter().map(|(id, bounds)| json!({"id": id, "rect": rect(*bounds)})).collect::<Vec<_>>(),
-                "comments": app.graph.comments.iter().map(|(id, bounds)| json!({"id": id, "rect": rect(*bounds)})).collect::<Vec<_>>(),
-                "nodes": nodes.iter().map(|(id, r)| json!({"id": id.0, "rect": rect(*r)})).collect::<Vec<_>>(),
-                "ports": ports.iter().map(|port| json!({
-                    "node": port.node.0,
-                    "port": port.port,
-                    "label": port.label,
-                    "output": port.output,
-                    "pos": [port.pos.x, port.pos.y],
-                })).collect::<Vec<_>>(),
-                "fps": app.fps,
-                "uiMs": app.ui_ms,
-                "cooking": app.cooker.busy(),
-                "render3dMs": app.view3d.render_ms,
-                "toasts": app.toasts.iter().map(|t| json!({"text": t.text, "error": t.error})).collect::<Vec<_>>(),
-            }))
-        }
+        "ui.inspect" => inspect(app, ctx, p),
         "ui.menu.list" => ok(crate::menus::list(app, ctx)),
         "ui.menu.invoke" => {
-            let Some(id) = p.get("id").and_then(Value::as_str) else { return err("`id` is required") };
+            let Some(id) = p.get("id").and_then(Value::as_str) else { return Some(err("`id` is required")) };
             if !crate::menus::implemented(id) {
-                return err(format!("menu item `{id}` is not implemented"));
+                return Some(err(format!("menu item `{id}` is not implemented")));
             }
 
             let modality = crate::shell::modality::Modality::capture(app, ctx);
             if let crate::shell::modality::Modality::Blocked(blocker) = modality
                 && !modality.allows(id)
             {
-                return err(format!("menu item `{id}` cannot run while {} is open", blocker.name()));
+                return Some(err(format!("menu item `{id}` cannot run while {} is open", blocker.name())));
             }
 
             crate::menus::invoke(app, ctx, id);
             ok(Value::Null)
         }
         "ui.set" => {
+            // The hooks' keys leave the patch before the merge and apply once the merged state is taken.
+            let mut patch = p.clone();
+            let keys = match crate::control_hooks::SetKeys::take(&mut patch) {
+                Ok(keys) => keys,
+                Err(e) => return Some(err(e)),
+            };
+            let brightness = patch.get_mut("prefs").and_then(Value::as_object_mut).and_then(|prefs| prefs.remove("brightness"));
             let mut cur = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
-            if p.is_object() {
-                merge_json(&mut cur, p);
+            if patch.is_object() {
+                merge_json(&mut cur, &patch);
             }
 
             match serde_json::from_value::<crate::state::UiState>(cur) {
                 Ok(mut ui) => {
+                    if !ui.graph_camera.projects() {
+                        return Some(err("graph camera pan exceeds the drawing coordinate range"));
+                    }
                     ui.graph_camera = ui.graph_camera.sanitized();
                     ui.image_camera = ui.image_camera.sanitized();
-                    ui.windows.unsaved = app.ui.windows.unsaved.clone();
+                    if let Some(level) = brightness {
+                        crate::settings::apply_brightness(&mut ui, level);
+                    }
+                    // The open Preferences window's draft is no saved state: it stays while the window does.
+                    let (was_open, preferences) = (app.ui.windows.preferences, std::mem::take(&mut app.ui.preferences));
                     app.ui = ui;
+                    if app.ui.windows.preferences {
+                        app.ui.preferences = preferences;
+                    } else if was_open {
+                        crate::preferences::discard(app);
+                    }
+                    keys.apply(app);
+                    // History, grid, cache and camera preferences take effect in the engine now.
+                    app.apply_prefs();
                     ok(Value::Null)
                 }
                 Err(e) => err(format!("invalid UI state: {e}")),
             }
         }
-        "ui.input" => {
-            let Some(list) = p.get("events").and_then(Value::as_array) else { return err("`events` (an array) is required") };
-            match parse_events(list) {
-                Ok(frames) => {
-                    let n = frames.len();
-                    app.input_queue.extend(frames);
-                    ctx.request_repaint();
-                    ok(json!({"frames": n}))
-                }
-                Err(e) => err(e),
-            }
-        }
         "view.screenshot" => {
-            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") { &app.view2d.shown } else { &app.view3d.shown };
-            match shown.as_ref().and_then(|(w, h, px)| encode_png(*w, *h, px.as_ref().clone())) {
-                Some((w, h, png)) => ok(json!({ "width": w, "height": h, "png": base64::engine::general_purpose::STANDARD.encode(png) })),
-                None => err("that view has not drawn anything yet"),
+            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") {
+                app.view2d.screenshot_pixels()
+            } else {
+                match app.view3d.read_frame() {
+                    Ok(frame) => frame,
+                    Err(message) => return Some(err(message)),
+                }
+            };
+            let Some((width, height, pixels)) = shown else { return Some(err("that view has not drawn anything yet")) };
+            match screenshot::encode_png(width as usize, height as usize, pixels.as_slice()) {
+                Ok(png) => {
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+                    // `png` is the original key; existing control clients read it, so it stays beside `base64`.
+                    ok(json!({
+                        "png": encoded,
+                        "base64": encoded,
+                        "mime": "image/png",
+                        "width": width,
+                        "height": height,
+                    }))
+                }
+                Err(e) => err(format!("could not encode the view: {e}")),
             }
         }
-        other => err(format!("unknown method `{other}`")),
+        _ => return None,
+    })
+}
+
+/// `ui.inspect`: the framework's widget listing (when the window has an access tree), the app's state, then the
+/// control hooks' fields.
+fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value {
+    let mut reply = Map::new();
+    let host = WindowHost::of(ctx);
+    // A context that never presented a frame (a bare test context, the first frame) has no tree to list.
+    if host.access_tree_view(ViewportId::ROOT).is_some() {
+        let filters: Map<String, Value> =
+            p.as_object().into_iter().flatten().filter(|(key, _)| WIDGET_FILTERS.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        match access::inspect(&host, ViewportId::ROOT, &Value::Object(filters)) {
+            Ok(Value::Object(widgets)) => reply.extend(widgets),
+            Ok(_) => {}
+            Err(e) => return err(e),
+        }
     }
+
+    let shown: &MaterialCraftApp = app;
+    let rect = |r: egui::Rect| json!([r.min.x, r.min.y, r.width(), r.height()]);
+    let target = crate::graph::editor_target::EditorTarget::resolve(shown);
+    let (view, nodes, ports) = (shown.graph.view, &shown.graph.rects, &shown.graph.ports);
+    let toasts = craft_ui::runtime::toast::cards(ctx, &WindowKey::main());
+    let fields = json!({
+        "state": shown.ui,
+        "unsaved": crate::unsaved::held(shown),
+        "graphView": rect(view),
+        "selection": shown.session.selection,
+        "inspectedNode": shown.graph.inspected_node,
+        "inspectedGraph": shown.inspected_graph.map(|target| json!({"document": target.document, "graph": target.graph})),
+        "inspectedFolder": shown.inspected_folder.as_ref().map(|(document, path)| json!({"document": document, "folder": path})),
+        "subgraph": match target {
+            crate::graph::editor_target::EditorTarget::Function => shown.function_editor.as_ref()
+                .map(|editor| json!({"kind": "function", "graph": shown.session.graph, "node": editor.node, "target": editor.command_target(), "selection": editor.selection, "selectedWires": editor.selected_wire_refs(shown), "inspectedNode": editor.inspected_node})),
+            crate::graph::editor_target::EditorTarget::Pattern => shown.pattern_editor.as_ref()
+                .map(|editor| json!({"kind": "pattern", "graph": editor.graph, "node": editor.node.0, "selection": editor.selection, "selectedWires": editor.selected_wire_refs(shown), "inspectedNode": editor.inspected_node})),
+            crate::graph::editor_target::EditorTarget::Material => None,
+        },
+        "annotationSelection": shown.session.annotation_selection,
+        "annotationTarget": shown.session.annotation_target,
+        "pins": shown.graph.pins.iter().map(|(id, bounds)| json!({"id": id, "rect": rect(*bounds)})).collect::<Vec<_>>(),
+        "frames": shown.graph.frames.iter().map(|(id, bounds)| json!({"id": id, "rect": rect(*bounds)})).collect::<Vec<_>>(),
+        "comments": shown.graph.comments.iter().map(|(id, bounds)| json!({"id": id, "rect": rect(*bounds)})).collect::<Vec<_>>(),
+        "nodes": nodes.iter().map(|(id, r)| json!({"id": id.0, "rect": rect(*r)})).collect::<Vec<_>>(),
+        "ports": ports.iter().map(|port| json!({
+            "node": port.node.0,
+            "port": port.port,
+            "label": port.label,
+            "output": port.output,
+            "pos": [port.pos.x, port.pos.y],
+        })).collect::<Vec<_>>(),
+        "fps": shown.fps,
+        "uiMs": shown.ui_ms,
+        "cooking": shown.cooker.busy(),
+        "cookProgress": crate::cook::progress(shown).map(|p| json!({"parentSize": p.size, "completedNodes": p.count(), "totalNodes": p.total})),
+        "render3dMs": shown.view3d.render_ms,
+        "render3dBackend": shown.view3d.backend(),
+        "render3dBusy": shown.view3d.busy(),
+        "render3dFrames": shown.view3d.renders,
+        "render3dGpuFrames": shown.view3d.gpu_renders,
+        "toasts": toasts.iter().map(|card| json!({
+            "text": card.toast.message.as_str(),
+            "error": card.toast.tone == Tone::Bad,
+        })).collect::<Vec<_>>(),
+        "dialogs": WindowDialogs::of(ctx, &WindowKey::main()).with(|dialog_host| dialogs::inspect(dialog_host)),
+        "agents": agents_state(shown),
+    });
+    if let Value::Object(fields) = fields {
+        reply.extend(fields);
+    }
+    crate::control_hooks::inspect(app, ctx, &mut reply);
+    ok(Value::Object(reply))
 }
 
 /// Give a programmatic command the same currently displayed bytes the toolbar or dialog uses
@@ -397,7 +882,10 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
     use materialcraft_engine::DisplaySnapshot;
 
     let snapshot = match id {
-        "view.3d.saveRender" => app.view3d.shown.as_ref().map(|(width, height, pixels)| DisplaySnapshot::render(*width, *height, pixels.clone())),
+        "view.3d.saveRender" => match app.view3d.read_frame() {
+            Ok(frame) => frame.map(|(width, height, pixels)| DisplaySnapshot::render(width, height, pixels)),
+            Err(message) => return err(message),
+        },
         "view.3d.exportGeometry" => {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -408,9 +896,10 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
                 return err("exporting geometry by path needs the desktop app");
             }
         }
-        "view.2d.copyImage" => {
-            app.view2d.shown.as_ref().map(|(width, height, pixels)| DisplaySnapshot::image(*width, *height, pixels.clone(), app.view2d.shown_premultiplied))
-        }
+        "view.2d.copyImage" => match crate::view2d::copy_snapshot(app) {
+            Ok(snapshot) => snapshot,
+            Err(message) => return err(message),
+        },
         _ => return err(format!("unknown display command `{id}`")),
     };
     let Some(snapshot) = snapshot else { return err("that view has not drawn anything yet") };
@@ -428,8 +917,10 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
             let size = [width as usize, height as usize];
             let image =
                 if premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &pixels) } else { egui::ColorImage::from_rgba_unmultiplied(size, &pixels) };
-            ctx.copy_image(image);
-            ok(value)
+            match ClipboardHandle::of(ctx).offer(&[ClipItem::Image(std::sync::Arc::new(image))]) {
+                Ok(_) => ok(value),
+                Err(error) => err(format!("could not copy the image: {error}")),
+            }
         }
         Ok(Ok(value)) => ok(value),
         Ok(Err(error)) | Err(error) => err(error),
@@ -439,57 +930,111 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_host::{PickRequest, ScriptedFiles};
 
     #[test]
     fn input_events_become_frames() {
-        let list = vec![
-            json!({"type": "click", "pos": [10, 20]}),
-            json!({"type": "drag", "from": [0, 0], "to": [100, 0], "steps": 4}),
-            json!({"type": "key", "key": "Space"}),
-            json!({"type": "text", "text": "blur"}),
-            json!({"type": "scroll", "pos": [5, 5], "delta": [0, -60]}),
-        ];
-        let f = parse_events(&list).unwrap();
+        let calls = |event: Value| parse_events(&[event]).unwrap();
+        let methods = |calls: &[(String, Value)]| calls.iter().map(|(method, _)| method.clone()).collect::<Vec<_>>();
 
-        // click: move, press, release; drag: move, press, 4 moves, release; key: 2; text 1; scroll 1
-        assert_eq!(f.len(), 3 + 7 + 2 + 1 + 1);
+        // A click carries its own move to the point; a double click therefore gives more calls than a click.
+        let click = calls(json!({"type": "click", "pos": [10, 20]}));
+        let double = calls(json!({"type": "doubleClick", "pos": [10, 20]}));
+        assert!(double.len() > click.len(), "{double:?}");
+        assert!(methods(&double).iter().all(|method| method == "ui.click"), "{double:?}");
+
+        // A drag holds its press over the moves and releases at the end.
+        let drag = calls(json!({"type": "drag", "from": [0, 0], "to": [100, 0], "steps": 4}));
+        let (first, rest) = drag.split_first().unwrap();
+        let (last, moves) = rest.split_last().unwrap();
+        assert_eq!((first.0.as_str(), &first.1["hold"]), ("ui.click", &json!(true)), "{drag:?}");
+        assert_eq!(last.0, "ui.release", "{drag:?}");
+        assert!(!moves.is_empty() && methods(moves).iter().all(|method| method == "ui.move"), "{drag:?}");
+        let xs: Vec<f64> = moves.iter().filter_map(|(_, params)| params["x"].as_f64()).collect();
+        assert!(xs.windows(2).all(|pair| pair[0] < pair[1]), "the moves head for `to`: {xs:?}");
+
+        assert_eq!(methods(&calls(json!({"type": "key", "key": "Space"}))), ["ui.key"]);
+        assert_eq!(methods(&calls(json!({"type": "text", "text": "blur"}))), ["ui.type"]);
+        assert_eq!(methods(&calls(json!({"type": "scroll", "pos": [5, 5], "delta": [0, -60]}))), ["ui.wheel"]);
+
         assert!(parse_events(&[json!({"type": "key", "key": "NoSuchKey"})]).is_err());
         assert!(parse_events(&[json!({"type": "click"})]).is_err());
         assert!(parse_events(&[json!({"pos": [1, 2]})]).is_err());
+        assert!(parse_events(&vec![json!({"type": "text", "text": "a"}); 10_001]).is_err());
     }
 
     fn app() -> MaterialCraftApp {
         MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::state::UiState::default())
     }
 
+    /// Opens the unsaved-changes prompt as a user's Quit does: an edit leaves unsaved work, then the guard holds the
+    /// quit for the prompt.
+    fn hold_quit(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+        let edit = handle(app, ctx, "command.run", &json!({"id": "graph.rename", "params": {"name": "Held"}}));
+        assert_eq!(edit["ok"], json!(true), "{edit}");
+        assert!(app.session.modified);
+        crate::unsaved::guard(app, crate::unsaved::Guarded::Quit);
+        assert_eq!(crate::unsaved::held(app), Some(&crate::unsaved::Guarded::Quit));
+    }
+
+    /// `reply` is a refusal that names `blocker`, the one input is blocked behind.
+    fn assert_refused_behind(reply: &Value, blocker: crate::shell::modality::Blocker, app: &MaterialCraftApp, ctx: &egui::Context) {
+        assert_eq!(crate::shell::modality::Modality::capture(app, ctx), crate::shell::modality::Modality::Blocked(blocker));
+        assert_eq!(reply["ok"], json!(false), "{reply}");
+        assert!(reply["error"].as_str().is_some_and(|error| error.contains(blocker.name())), "{reply}");
+    }
+
     #[test]
     fn a_menu_item_returns_an_error_behind_a_dialog() {
         let mut app = app();
         let ctx = egui::Context::default();
-        app.ui.windows.unsaved = Some(crate::unsaved::Guarded::Quit);
+        hold_quit(&mut app, &ctx);
 
         let reply = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
-        assert_eq!(reply["ok"], json!(false), "{reply}");
-        assert_eq!(reply["error"], json!("menu item `ui.export` cannot run while the unsaved-changes prompt is open"), "{reply}");
+        assert_refused_behind(&reply, crate::shell::modality::Blocker::UnsavedPrompt, &app, &ctx);
         assert!(!app.ui.windows.export);
 
         let list = handle(&mut app, &ctx, "ui.menu.list", &json!({}));
         assert!(list["result"].as_array().unwrap().iter().all(|item| item["enabled"] == json!(false)), "{list}");
 
-        app.ui.windows.unsaved = None;
+        app.unsaved = None;
         let reply = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
         assert_eq!(reply["ok"], json!(true), "{reply}");
         assert!(app.ui.windows.export);
+    }
+
+    /// The Shortcuts list blocks while it is open and stops blocking as soon as `ui.set` closes it, as production's
+    /// `windows.shortcuts` did.
+    #[test]
+    fn closing_the_shortcuts_list_frees_the_menus() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let open = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.help.shortcuts"}));
+        assert_eq!(open["ok"], json!(true), "{open}");
+        let reply = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
+        assert_refused_behind(&reply, crate::shell::modality::Blocker::Dialog, &app, &ctx);
+
+        let close = handle(&mut app, &ctx, "ui.set", &json!({"windows": {"shortcuts": false}}));
+        assert_eq!(close["ok"], json!(true), "{close}");
+        let reply = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
     }
 
     #[test]
     fn a_menu_item_reports_the_blocker_behind_a_file_dialog_or_an_update_window() {
         let ctx = egui::Context::default();
         let mut behind_dialog = app();
-        behind_dialog.dialogs.ask(craft_dialogs::FileDialog::open(), crate::native_dialogs::Then::OpenPackage);
-        assert_eq!(handle(&mut behind_dialog, &ctx, "ui.menu.invoke", &json!({"id": "file.open"}))["ok"], json!(true));
+        // A held service keeps the pick open, as a dialog on screen is.
+        let files = std::sync::Arc::new(ScriptedFiles::held());
+        behind_dialog.host = std::sync::Arc::new(behind_dialog.host.with_files(files.clone()));
+        crate::native_dialogs::ask(&mut behind_dialog, PickRequest::open("document"), crate::native_dialogs::Then::OpenPackage);
+        assert_eq!(files.requests().len(), 1);
+
+        let open = handle(&mut behind_dialog, &ctx, "ui.menu.invoke", &json!({"id": "file.open"}));
+        assert_eq!(open["ok"], json!(true), "{open}");
+        assert_eq!(files.requests().len(), 1, "Open behind an open file dialog asks for no second pick");
         let reply = handle(&mut behind_dialog, &ctx, "ui.menu.invoke", &json!({"id": "file.save"}));
-        assert_eq!(reply["error"], json!("menu item `file.save` cannot run while a file dialog is open"), "{reply}");
+        assert_refused_behind(&reply, crate::shell::modality::Blocker::FileDialog, &behind_dialog, &ctx);
         let list = handle(&mut behind_dialog, &ctx, "ui.menu.list", &json!({}));
         let open = list["result"].as_array().unwrap().iter().find(|item| item["id"] == json!("file.open")).unwrap();
         assert_eq!(open["enabled"], json!(true), "{list}");
@@ -497,17 +1042,44 @@ mod tests {
         let mut behind_update = app();
         crate::updates_ui::open_prompt_for_test(&mut behind_update);
         let reply = handle(&mut behind_update, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
-        assert_eq!(reply["error"], json!("menu item `ui.export` cannot run while an update window is open"), "{reply}");
+        assert_refused_behind(&reply, crate::shell::modality::Blocker::Update, &behind_update, &ctx);
+        assert!(!behind_update.ui.windows.export);
+    }
+
+    /// A click target in production's forms names one widget: a label several widgets share is the first in reading
+    /// order, `index` counts on from it, `target` wraps the same fields, and an index past the widgets is refused.
+    #[test]
+    fn production_click_targets_pick_one_widget_in_reading_order() {
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+            app()
+        });
+        WindowHost::of(&harness.ctx).keep_access_tree();
+        harness.run_steps(4);
+        let host = WindowHost::of(&harness.ctx);
+        let tree = host.access_tree_view(ViewportId::ROOT).expect("a kept tree");
+        let scenes = labelled(&tree, "Scene", Declared::Click, false);
+        let counted = labelled(&tree, "Scene", Declared::Click, true);
+        assert!(scenes.len() > 1, "the 3D view's Scene menu and scene picker share the name");
+        let pressed = |params: Value| {
+            let read = production_target("ui.click", &params, &host).expect("a target");
+            assert!(read.get("label").is_none() && read.get("index").is_none() && read.get("target").is_none(), "{read}");
+            pos2(read["x"].as_f64().expect("x") as f32, read["y"].as_f64().expect("y") as f32)
+        };
+        let bounds = |key: NodeKey| tree.bounds_of(key).expect("bounds");
+        assert!(bounds(scenes[0]).contains(pressed(json!({"label": "Scene"}))));
+        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": "Scene", "index": 1}}))));
+        assert!(production_target("ui.click", &json!({"label": "Scene", "index": counted.len()}), &host).is_err());
     }
 
     #[test]
     fn command_run_stays_available_behind_a_dialog() {
         let mut app = app();
         let ctx = egui::Context::default();
-        app.ui.windows.unsaved = Some(crate::unsaved::Guarded::Quit);
+        hold_quit(&mut app, &ctx);
         let reply = handle(&mut app, &ctx, "command.run", &json!({"id": "edit.selectAll"}));
         assert_eq!(reply["ok"], json!(true), "{reply}");
-        assert_eq!(app.ui.windows.unsaved, Some(crate::unsaved::Guarded::Quit));
+        assert_eq!(crate::unsaved::held(&app), Some(&crate::unsaved::Guarded::Quit));
     }
 
     #[test]
@@ -516,11 +1088,60 @@ mod tests {
         let ctx = egui::Context::default();
         app.ui.prefs.ui_scale = 1.5;
         app.ui.prefs.autosave_minutes = 9;
-        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"thumbnails": false}}));
+        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"snapToGrid": false}}));
         assert_eq!(r["ok"], json!(true), "{r}");
-        assert!(!app.ui.prefs.thumbnails);
+        assert!(!app.ui.prefs.snap_to_grid);
         assert_eq!(app.ui.prefs.ui_scale, 1.5);
         assert_eq!(app.ui.prefs.autosave_minutes, 9);
+    }
+
+    #[test]
+    fn ui_set_takes_the_old_brightness_levels() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let before = app.ui.prefs.appearance.clone();
+        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"brightness": "light"}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
+        assert_eq!((app.ui.prefs.appearance.theme.as_ref(), app.ui.prefs.appearance.mode.as_ref()), (Some(&theme), Some(&mode)));
+        assert_ne!(app.ui.prefs.appearance, before, "light is not the default level");
+    }
+
+    /// `ui.set {"prefs": {"accent": ..}}` takes production's accent names, and the next frame's accent fill follows it;
+    /// an unknown name falls back to Cyan, the theme's own.
+    #[test]
+    fn ui_set_takes_an_accent_and_the_frame_shows_it() {
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+        let fill = |app: &mut MaterialCraftApp| {
+            eframe::App::raw_input_hook(app, &ctx, &mut egui::RawInput::default());
+            let mut seen = None;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                seen = Some(craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::AccentSolid));
+            })
+            .textures_delta
+            .clear();
+            seen.expect("a pass ran")
+        };
+        let mut app = app();
+        let cyan = fill(&mut app);
+        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "copper"}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(app.ui.prefs.accent, crate::theme::Accent::Copper);
+        assert_ne!(fill(&mut app), cyan, "the copper accent reached the frame");
+        handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "sepia"}}));
+        assert_eq!(fill(&mut app), cyan, "an unknown accent shows the theme's own");
+    }
+
+    /// Guards `ui.set` on engine-backed preferences (review on #347): the engine takes the new grid size at once,
+    /// without a Preferences Apply.
+    #[test]
+    fn ui_set_applies_engine_backed_preferences() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let reply = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"gridSize": 48}}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        assert_eq!(app.session.grid_size, 48);
     }
 
     #[test]
@@ -557,6 +1178,28 @@ mod tests {
     }
 
     #[test]
+    fn cook_controls_restore_the_budget_and_route_through_the_session() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let update = json!({"id":"session.resources","params":{"cacheMib":0,"gpuFilters":false}});
+        let reply = handle(&mut app, &ctx, "command.run", &update);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(app.ui.prefs.cook_resources, app.session.cook_resources);
+        let saved: crate::UiState = serde_json::from_value(serde_json::to_value(&app.ui).unwrap()).unwrap();
+        let mut restored = MaterialCraftApp::headless(materialcraft_engine::sample_session(), saved);
+        restored.session.graph_mut().unwrap().size = [5; 2];
+        restored.session.cook();
+        assert!(restored.session.blur_executor.is_none());
+        assert!(restored.session.cache.lock().unwrap().is_empty());
+
+        let reply = handle(&mut restored, &ctx, "ui.set", &json!({"prefs":{"cookResources":{"cacheMib":16}}}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        restored.session.cook();
+        assert!(!restored.session.cache.lock().unwrap().is_empty());
+        assert!(!restored.session.cook_resources.gpu_filters);
+    }
+
+    #[test]
     fn ui_set_clamps_camera_zoom() {
         let mut app = app();
         let ctx = egui::Context::default();
@@ -565,14 +1208,14 @@ mod tests {
         assert!(app.ui.graph_camera.zoom > 0.0);
         assert!(app.ui.image_camera.zoom > 0.0);
         let c = &app.ui.graph_camera;
-        assert!((c.pan[0] + 100.0 / c.zoom).is_finite());
+        assert!((c.pan[0] + 100.0 / f64::from(c.zoom)).is_finite());
     }
 
     #[test]
     fn session_inspect_panic_returns_error_and_resets_cook_state() {
         let mut app = app();
         let ctx = egui::Context::default();
-        app.session.preview_size = Some(64);
+        app.session.graph_mut().unwrap().size = [6; 2];
         app.session.cook();
         let valid_graph = app.session.graph;
         app.session.graph = app.session.graph.wrapping_add(1_000);
@@ -583,5 +1226,128 @@ mod tests {
         app.session.graph = valid_graph;
         let r = handle(&mut app, &ctx, "session.inspect", &json!({}));
         assert_eq!(r["ok"], json!(true), "{r}");
+    }
+
+    /// The whole app with a control channel attached, as `--control` attaches one, and the sender a client writes to.
+    fn channel_harness() -> (egui_kittest::Harness<'static, MaterialCraftApp>, std::sync::mpsc::Sender<craft_automation::ControlRequest>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = app();
+        app.control = Some(craft_automation::ControlChannel::new(rx));
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        WindowHost::of(&harness.ctx).keep_access_tree();
+        harness.run_steps(4);
+        (harness, tx)
+    }
+
+    /// Sends one request through the channel and steps frames until its reply arrives.
+    fn request(
+        harness: &mut egui_kittest::Harness<'static, MaterialCraftApp>,
+        tx: &std::sync::mpsc::Sender<craft_automation::ControlRequest>,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let (request, reply) = craft_automation::ControlRequest::new(method, params);
+        tx.send(request).expect("the channel is open");
+        for _ in 0..30 {
+            harness.step();
+            if let Ok(value) = reply.try_recv() {
+                return value;
+            }
+        }
+        panic!("no reply to {method}");
+    }
+
+    fn refused(reply: &Value, says: &str) {
+        assert_eq!(reply["ok"], json!(false), "{reply}");
+        assert!(reply["error"].as_str().is_some_and(|error| error.contains(says)), "expected `{says}`: {reply}");
+    }
+
+    /// Requests sent over the channel run in the logic phase and are answered: the app's table, the framework's input
+    /// methods once their input ran, and the hooks; bad params are refused with a reason.
+    #[test]
+    fn the_channel_answers_every_kind_of_request() {
+        let (mut h, tx) = channel_harness();
+        assert_eq!(request(&mut h, &tx, "ping", json!({}))["result"], json!("pong"));
+        refused(&request(&mut h, &tx, "no.such.method", json!({})), "unknown method `no.such.method`");
+
+        refused(&request(&mut h, &tx, "ui.screenshot", json!({"path": "capture.png"})), NO_WRITE_ROOT);
+        refused(&request(&mut h, &tx, "ui.screenshot", json!({"region": "everything"})), "");
+
+        refused(&request(&mut h, &tx, "ui.input", json!({})), "`events` (an array)");
+        refused(&request(&mut h, &tx, "ui.input", json!({"events": [{"type": "move"}]})), "`pos` [x, y]");
+        refused(&request(&mut h, &tx, "ui.input", json!({"events": [{"type": "move", "pos": [1, 1]}, {"type": "teleport"}]})), "");
+        let events = json!({"events": [
+            {"type": "move", "pos": [700, 450]},
+            {"type": "down", "pos": [700, 450], "button": "right", "modifiers": ["ctrl", "Shift", "option", "hyper"]},
+            {"type": "up", "pos": [700, 450], "button": "right"},
+            {"type": "key", "key": "Escape"},
+        ]});
+        assert_eq!(request(&mut h, &tx, "ui.input", events)["ok"], json!(true));
+
+        assert_eq!(request(&mut h, &tx, "ui.move", json!({"x": 10, "y": 10}))["ok"], json!(true));
+        refused(&request(&mut h, &tx, "ui.click", json!({"label": "Scene", "index": "first"})), "`index` must be a whole number");
+        refused(&request(&mut h, &tx, "ui.click", json!({"target": {"label": "Scene", "index": 9999}})), "at index 9999");
+        refused(&request(&mut h, &tx, "ui.click", json!({"label": "No widget has this name"})), "");
+        assert_eq!(request(&mut h, &tx, "ui.focus", json!({"label": "Scene", "index": 0}))["ok"], json!(true));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+
+        refused(&request(&mut h, &tx, "ui.toast", json!({})), "`text`");
+        assert_eq!(request(&mut h, &tx, "ui.toast", json!({"text": "From the channel"}))["ok"], json!(true));
+        let shown = request(&mut h, &tx, "ui.inspect", json!({"query": "From the channel"}));
+        assert!(shown["result"]["count"].as_u64().is_some_and(|count| count > 0), "the toast is on screen: {shown}");
+        refused(&request(&mut h, &tx, "ui.inspect", json!({"limit": "many"})), "");
+
+        refused(&request(&mut h, &tx, "ui.resize", json!({"width": 800})), "`width` and `height`");
+        assert_eq!(request(&mut h, &tx, "ui.resize", json!({"width": 1200, "height": 800}))["ok"], json!(true));
+        refused(&request(&mut h, &tx, "command.run", json!({})), "`id` is required");
+        refused(&request(&mut h, &tx, "command.run", json!({"id": "no.such.command"})), "");
+        refused(&request(&mut h, &tx, "ui.menu.invoke", json!({})), "`id` is required");
+        refused(&request(&mut h, &tx, "ui.menu.invoke", json!({"id": "no.such.item"})), "is not implemented");
+        refused(&request(&mut h, &tx, "ui.set", json!({"prefs": {"uiScale": "huge"}})), "invalid UI state");
+        refused(&request(&mut h, &tx, "ui.set", json!({"cookHold": 1})), "`cookHold`");
+        assert!(h.state().control.is_some(), "the channel stays attached");
+    }
+
+    /// `view.screenshot` encodes what a view last showed, and refuses a view that has drawn nothing.
+    #[test]
+    fn view_screenshot_encodes_the_shown_pixels() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        refused(&handle(&mut app, &ctx, "view.screenshot", &json!({"view": "2d"})), "has not drawn anything");
+        refused(&handle(&mut app, &ctx, "command.run", &json!({"id": "view.2d.copyImage"})), "has not drawn anything");
+        app.view3d.shown = Some((2, 1, std::sync::Arc::new(vec![255, 0, 0, 255, 0, 255, 0, 255])));
+        let reply = handle(&mut app, &ctx, "view.screenshot", &json!({}));
+        assert_eq!(reply["result"]["mime"], json!("image/png"), "{reply}");
+        assert_eq!((reply["result"]["width"].as_u64(), reply["result"]["height"].as_u64()), (Some(2), Some(1)));
+        let png = base64::engine::general_purpose::STANDARD.decode(reply["result"]["base64"].as_str().expect("base64")).expect("decodes");
+        assert!(png.starts_with(b"\x89PNG"));
+        assert_eq!(reply["result"]["png"], reply["result"]["base64"], "the original `png` key stays for existing clients");
+        let save = handle(&mut app, &ctx, "command.run", &json!({"id": "view.3d.saveRender"}));
+        assert_eq!(save["ok"], json!(false), "saving needs a path: {save}");
+    }
+
+    /// An agent's `view.screenshot` is fitted to the side an agent's reply may have, both copies of the picture
+    /// (review on #347).
+    #[test]
+    fn an_agents_view_screenshot_is_downscaled() {
+        use materialcraft_automation::budgets::MAX_PNG_SIDE;
+
+        let ctx = egui::Context::default();
+        let host = WindowHost::of(&ctx);
+        let scope = crate::agents::AgentScope::new(craft_control::agents::AgentFolders::default(), None).unwrap();
+        let mut app = app();
+        let side = MAX_PNG_SIDE + 512;
+        app.view3d.shown = Some((side, 4, std::sync::Arc::new(vec![200; side as usize * 4 * 4])));
+        let (mut request, _answers) = craft_automation::ControlRequest::new("view.screenshot", json!({}));
+
+        let Reply::Done(answer) = dispatch_agent(&mut app, &ctx, &host, &mut request, &scope) else { panic!("the capture is answered at once") };
+
+        let result = &answer["result"];
+        assert!(result["width"].as_u64().is_some_and(|width| width <= u64::from(MAX_PNG_SIDE)), "{answer}");
+        assert_eq!(result["png"], result["base64"], "the original `png` key follows the fitted picture");
     }
 }

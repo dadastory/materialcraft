@@ -9,7 +9,15 @@ use crate::{DisplaySnapshot, Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("view.3d.saveRender", "Save displayed render", [], None, "{path} writes the captured displayed RGBA frame as PNG", always, save_render),
+        cmd!(
+            "view.3d.saveRender",
+            "Save displayed render",
+            [],
+            None,
+            "{path} writes the captured displayed RGBA frame as PNG, or as OpenEXR/TGA when the path ends in .exr/.tga",
+            always,
+            save_render
+        ),
         cmd!("view.3d.exportGeometry", "Export displayed geometry", [], None, "{path} writes the captured displayed mesh as OBJ", always, export_geometry),
         cmd!(
             "view.2d.copyImage",
@@ -39,24 +47,83 @@ fn copy_image(session: &mut Session, _: &J) -> Result<J> {
     Ok(json!({"width": width, "height": height, "premultiplied": premultiplied}))
 }
 
+/// The image file a render path asks for; PNG when the path has no extension
 #[cfg(not(target_arch = "wasm32"))]
-fn save_render(session: &mut Session, parameters: &J) -> Result<J> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RenderFormat {
+    Png,
+    OpenExr,
+    Tga,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RenderFormat {
+    fn from_path(command: &str, path: &std::path::Path) -> Result<Self> {
+        let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("png").to_ascii_lowercase();
+        match extension.as_str() {
+            "png" => Ok(Self::Png),
+            "exr" => Ok(Self::OpenExr),
+            "tga" => Ok(Self::Tga),
+            other => Err(bad(command, format!("unsupported render format `{other}`; save a .png, .exr or .tga file"))),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::OpenExr => "exr",
+            Self::Tga => "tga",
+        }
+    }
+}
+
+/// Encode the displayed RGBA8 pixels. PNG keeps the exact display bytes; OpenEXR decodes the
+/// display sRGB colour to linear floats (alpha stays linear) and TGA keeps the display bytes.
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_render(command: &str, format: RenderFormat, width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
     use image::ImageEncoder as _;
 
+    let failed = |error: image::ImageError| bad(command, format!("the render could not be encoded: {error}"));
+    match format {
+        RenderFormat::Png => {
+            let mut png = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut png).write_image(pixels, width, height, image::ExtendedColorType::Rgba8).map_err(failed)?;
+            Ok(png)
+        }
+        RenderFormat::Tga => {
+            let mut tga = Vec::new();
+            image::codecs::tga::TgaEncoder::new(&mut tga).write_image(pixels, width, height, image::ExtendedColorType::Rgba8).map_err(failed)?;
+            Ok(tga)
+        }
+        RenderFormat::OpenExr => {
+            let linear = |channel: u8| materialcraft_core::srgb_to_linear(f32::from(channel) / 255.0);
+            let mut floats = Vec::with_capacity(pixels.len() * 4);
+            for &[red, green, blue, alpha] in pixels.as_chunks::<4>().0 {
+                for value in [linear(red), linear(green), linear(blue), f32::from(alpha) / 255.0] {
+                    floats.extend_from_slice(&value.to_ne_bytes());
+                }
+            }
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            image::codecs::openexr::OpenExrEncoder::new(&mut cursor).write_image(&floats, width, height, image::ExtendedColorType::Rgba32F).map_err(failed)?;
+            Ok(cursor.into_inner())
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_render(session: &mut Session, parameters: &J) -> Result<J> {
     const COMMAND: &str = "view.3d.saveRender";
     let snapshot = take(session, COMMAND)?;
     let DisplaySnapshot::Render { width, height, pixels, path } = snapshot else { return Err(bad(COMMAND, "a displayed 3D frame is required")) };
     let path = path
         .or_else(|| strp(parameters, "path").filter(|path| !path.is_empty()).map(std::path::PathBuf::from))
         .ok_or_else(|| bad(COMMAND, "`path` is required"))?;
+    let format = RenderFormat::from_path(COMMAND, &path)?;
     DisplaySnapshot::valid_rgba(COMMAND, width, height, &pixels)?;
 
-    let mut png = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)
-        .map_err(|error| bad(COMMAND, format!("the render could not be encoded: {error}")))?;
-    materialcraft_formats::write_atomic(&path, &png)?;
-    Ok(json!({"path": path.display().to_string(), "width": width, "height": height}))
+    let bytes = encode_render(COMMAND, format, width, height, &pixels)?;
+    materialcraft_formats::write_atomic(&path, &bytes)?;
+    Ok(json!({"path": path.display().to_string(), "width": width, "height": height, "format": format.name()}))
 }
 
 #[cfg(target_arch = "wasm32")]

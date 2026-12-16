@@ -18,6 +18,26 @@ fn session() -> (Session, Vec<u64>) {
 }
 
 #[test]
+fn automatic_png_depth_uses_each_outputs_resolved_format_and_respects_an_override() {
+    use materialcraft_engine::core::{OutputFormat, png_sample_format};
+    let (mut session, outputs) = session();
+    for (graph, source, expected, depth) in [("u8", "u16", OutputFormat::U16, formats::Depth::U16), ("u16", "u8", OutputFormat::U8, formats::Depth::U8)] {
+        execute(&mut session, "graph.format", &json!({"format": graph})).unwrap();
+        let source_id = session.graph().unwrap().connections.iter().find(|wire| wire.to == NodeId(outputs[0])).unwrap().from;
+        execute(&mut session, "graph.node.base", &json!({"id": source_id, "format": source})).unwrap();
+        execute(&mut session, "graph.node.param", &json!({"id": source_id, "param":"color", "value":[0.12345, 0.37891, 0.64123, 1.0]})).unwrap();
+        let mut request = ExportRequest { outputs: Some(vec!["first".into()]), ..ExportRequest::new(0) };
+        let auto = export_outputs(&session, &request).unwrap().remove(0);
+
+        assert_eq!(png_sample_format(&auto.bytes), Some(expected));
+        request.depth = Some(depth);
+        assert_eq!(export_outputs(&session, &request).unwrap()[0].bytes, auto.bytes);
+        request.depth = Some(if depth == formats::Depth::U8 { formats::Depth::U16 } else { formats::Depth::U8 });
+        assert_ne!(export_outputs(&session, &request).unwrap()[0].bytes, auto.bytes);
+    }
+}
+
+#[test]
 fn export_rejects_duplicate_final_names_from_patterns_identifiers_and_sanitization() {
     for (identifiers, pattern) in [
         (["first", "second"], "same"),

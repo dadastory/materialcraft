@@ -1,0 +1,4915 @@
+{
+  "platform": {
+    "os": "Windows 11 Home 26300",
+    "target": "x86_64-pc-windows-msvc",
+    "rust": "1.100.0",
+    "llvm": "23.1.5",
+    "msvcToolset": "14.44.35207",
+    "msvcCompiler": "19.44.35229.0",
+    "cpu": "Intel Xeon E5-2697 v4",
+    "visibleCores": 8,
+    "logicalProcessors": 16,
+    "ramGiB": 32,
+    "gpu": "NVIDIA GeForce GTX 1080",
+    "dedicatedMiB": 8192,
+    "driver": "582.78",
+    "powerPlan": "Balanced",
+    "rayonWorkers": 8,
+    "branchWorkers": "automatic unless specified",
+    "virtualDisplayDriver": "11.30.4.434",
+    "vulkanInstance": "1.4.309",
+    "defaultPresentation": "Vulkan / NVIDIA GeForce GTX 1080",
+    "explicitDx12Presentation": "Dx12 / NVIDIA GeForce GTX 1080",
+    "osFileCache": "uncontrolled",
+    "otherLoad": "native builds and other replays overlapped"
+  },
+  "binaries": {
+    "original": {
+      "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+      "cliSha256": "bade65f7a390bea406b32ca827436791e594e556216ed362cab5acfbaac07001",
+      "editorObserverSha256": "a6196bc88549041c0d88fde91f63c5c22ae14f6a6aeec36a4556ebd40a43474c",
+      "cliVersionCommit": "66d9cd2"
+    },
+    "published": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "cliSha256": "14a7a2e577a0d754df750979ac1a707ab22570c015ca5c28e1450efda42c53e3",
+      "editorObserverSha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+      "cliVersionCommit": "0be0e93"
+    },
+    "revised": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "cliSha256": "3c2c5734dcdd80122e172800ffc29954e4f0f3f8f8f782d7ba72f2f9cc5be150",
+      "editorObserverSha256": "ee514324cbd6b029d2ba4c955ea334c39bc086b8f52fbe9325c1cee86170104b",
+      "cliVersionCommit": "9444f44"
+    },
+    "final": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "cliSha256": "98b3aba2fcfb99f7f472e1312b4317fe5ed23598796b7907fb9f04e4549134e7",
+      "editorObserverSha256": "43b5d70a927d2f825f6dffac123bb55f73f162bfa16bc7e256f0b863cffa6adb",
+      "cliVersionCommit": "9444f44"
+    }
+  },
+  "bricks": {
+    "original-up": {
+      "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 80797.234375,
+          "nodes": 144,
+          "cacheHits": 2
+        },
+        {
+          "ms": 357880.4375,
+          "nodes": 144,
+          "cacheHits": 2
+        },
+        {
+          "ms": 411443.0,
+          "nodes": 144,
+          "cacheHits": 2
+        }
+      ]
+    },
+    "original-4k": {
+      "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+      "route": "cpu",
+      "failure": "`material.cook`: graph `bricks_001`, node 18: clouds_2: pattern rendering exceeded its pixel budget"
+    },
+    "published-cpu-up": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 87348.515625,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 187330.15625,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 37.629600524902344,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 5012128
+    },
+    "published-cpu-4k": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 14911932
+    },
+    "revised-cpu-up": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 82378.265625,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 177893.40625,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 98.25569915771484,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 4994692
+    },
+    "revised-cpu-4k": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 14520520
+    },
+    "revised-auto-dx12-up": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "dx12",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [
+        "1024/bricks_001_basecolor.png",
+        "1024/bricks_001_diffuse.png",
+        "2048/bricks_001_basecolor.png",
+        "2048/bricks_001_diffuse.png"
+      ],
+      "peakWorkingSetKiB": 4430780
+    },
+    "revised-auto-dx12-4k": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "dx12",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [
+        "4096/bricks_001_basecolor.png",
+        "4096/bricks_001_diffuse.png"
+      ],
+      "peakWorkingSetKiB": 15195540
+    },
+    "revised-vulkan-4k": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "vulkan",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 14652280
+    },
+    "revised-dxc-up": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "dx12-dxc",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 4485752
+    },
+    "revised-dxc-4k": {
+      "commit": "a5c37535759f4d46c64da1c311719f87fd3ee467",
+      "route": "dx12-dxc",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 13546340
+    },
+    "final-fxc-up": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "dx12-fxc",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 58351.671875,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {
+            "blend": 12,
+            "directional_blur": 4,
+            "directional_warp": 12
+          },
+          "gpuDispatches": 38,
+          "gpuTransfers": {
+            "inputUploadBytes": 27262976,
+            "readbackBytes": 23068672,
+            "reusedInputBytes": 8388608
+          }
+        },
+        {
+          "ms": 118744.1796875,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 17
+          },
+          "gpuDispatches": 157,
+          "gpuTransfers": {
+            "inputUploadBytes": 317718528,
+            "readbackBytes": 284164096,
+            "reusedInputBytes": 50331648
+          }
+        },
+        {
+          "ms": 20.3031005859375,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 5209008
+    },
+    "final-fxc-4k": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "dx12-fxc",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 15188676
+    },
+    "final-cpu-up": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 73222.8046875,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 141526.9375,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 16.799800872802734,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 4991364
+    },
+    "final-dx12-down": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "dx12-fxc",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 67874.7734375,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 17
+          },
+          "gpuDispatches": 157,
+          "gpuTransfers": {
+            "inputUploadBytes": 317718528,
+            "readbackBytes": 284164096,
+            "reusedInputBytes": 50331648
+          }
+        },
+        {
+          "ms": 26008.771484375,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "gpuDispatches": 117,
+          "gpuTransfers": {
+            "inputUploadBytes": 74448896,
+            "readbackBytes": 66060288,
+            "reusedInputBytes": 12582912
+          }
+        },
+        {
+          "ms": 17.69930076599121,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 4986776
+    },
+    "final-default-down": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "automatic",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 65098.46875,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 17
+          },
+          "gpuDispatches": 157,
+          "gpuTransfers": {
+            "inputUploadBytes": 317718528,
+            "readbackBytes": 284164096,
+            "reusedInputBytes": 50331648
+          }
+        },
+        {
+          "ms": 24243.427734375,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "gpuDispatches": 117,
+          "gpuTransfers": {
+            "inputUploadBytes": 74448896,
+            "readbackBytes": 66060288,
+            "reusedInputBytes": 12582912
+          }
+        },
+        {
+          "ms": 18.922300338745117,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 4953660
+    },
+    "final-default-4k": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "automatic",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 14387020
+    },
+    "final-cpu-4k": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "peakWorkingSetKiB": 14912520
+    },
+    "product-stamped-cpu-up": {
+      "commit": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+      "route": "cpu",
+      "comparedFiles": 18,
+      "differentFromWindowsCpu": [],
+      "cooks": [
+        {
+          "ms": 19577.173828125,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 58084.1484375,
+          "nodes": 144,
+          "cacheHits": 2,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 15.937700271606445,
+          "nodes": 144,
+          "cacheHits": 144,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ],
+      "peakWorkingSetKiB": 4998308
+    }
+  },
+  "editor": {
+    "original-up": {
+      "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+      "route": "CPU compute / Vulkan presentation",
+      "errors": [],
+      "exactMs": 487217.0168,
+      "firstFrameMs": 20641.087,
+      "frames": 1981,
+      "from": 1024,
+      "fullMs": 487217.0168,
+      "medianFrameMs": 195.97510000000003,
+      "newDetailMs": 487217.0168,
+      "p95FrameMs": 391.7602,
+      "resizedMs": null,
+      "to": 2048
+    },
+    "original-down": {
+      "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+      "route": "CPU compute / Vulkan presentation",
+      "errors": [],
+      "exactMs": 106455.8805,
+      "firstFrameMs": 8212.942,
+      "frames": 492,
+      "from": 2048,
+      "fullMs": 106455.8805,
+      "medianFrameMs": 196.0607,
+      "newDetailMs": 106455.8805,
+      "p95FrameMs": 305.0205,
+      "resizedMs": null,
+      "to": 1024
+    },
+    "original-4k": {
+      "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+      "route": "CPU compute / Vulkan presentation",
+      "timeoutSeconds": 1800,
+      "terminalCondition": "selected output and full graph"
+    },
+    "published-up": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "route": "auto / Vulkan presentation",
+      "errors": [],
+      "exactMs": 97762.7363,
+      "firstFrameMs": 5274.4402,
+      "frames": 480,
+      "from": 1024,
+      "fullMs": 122488.20379999999,
+      "medianFrameMs": 227.9923,
+      "newDetailMs": 97762.7363,
+      "p95FrameMs": 376.4581,
+      "resizedMs": 680.2447000000001,
+      "to": 2048
+    },
+    "published-down": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "route": "auto / Vulkan presentation",
+      "errors": [],
+      "exactMs": 28965.5772,
+      "firstFrameMs": 4417.944399999999,
+      "frames": 135,
+      "from": 2048,
+      "fullMs": 31163.7561,
+      "medianFrameMs": 212.1079,
+      "newDetailMs": 28965.5772,
+      "p95FrameMs": 332.59490000000005,
+      "resizedMs": 446.8841,
+      "to": 1024
+    },
+    "published-4k": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "route": "auto / Vulkan presentation",
+      "errors": [],
+      "exactMs": 465371.32279999997,
+      "firstFrameMs": 3658.9947,
+      "frames": 2060,
+      "from": 2,
+      "fullMs": 548846.3613999999,
+      "medianFrameMs": 227.1059,
+      "newDetailMs": 11822.3449,
+      "p95FrameMs": 441.16290000000004,
+      "resizedMs": 598.9556,
+      "to": 4096
+    },
+    "revised-up": {
+      "commit": "c0c082582d8960ce7727b3ecf051b970edd0d52b",
+      "route": "auto / DX12 with DXC",
+      "counters": {
+        "gpuDispatches": 157,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 8,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 317718528,
+        "readbackBytes": 284164096,
+        "reusedInputBytes": 50331648,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 116175.19529999999,
+      "firstFrameMs": 10696.7819,
+      "frames": 522,
+      "from": 1024,
+      "fullMs": 142570.7975,
+      "medianFrameMs": 247.4306,
+      "newDetailMs": 116175.19529999999,
+      "p95FrameMs": 412.3473,
+      "resizedMs": 928.8437,
+      "to": 2048
+    },
+    "revised-down": {
+      "commit": "c0c082582d8960ce7727b3ecf051b970edd0d52b",
+      "route": "auto / DX12 with DXC",
+      "counters": {
+        "gpuDispatches": 117,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 7,
+          "directional_blur": 6,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 74448896,
+        "readbackBytes": 66060288,
+        "reusedInputBytes": 12582912,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 33221.165499999996,
+      "firstFrameMs": 4989.759099999999,
+      "frames": 138,
+      "from": 2048,
+      "fullMs": 35534.596,
+      "medianFrameMs": 222.70209999999997,
+      "newDetailMs": 33221.165499999996,
+      "p95FrameMs": 329.1943,
+      "resizedMs": 733.7127,
+      "to": 1024
+    },
+    "revised-4k": {
+      "commit": "c0c082582d8960ce7727b3ecf051b970edd0d52b",
+      "route": "auto / DX12 with DXC",
+      "counters": {
+        "gpuDispatches": 187,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 10,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 1405091840,
+        "readbackBytes": 1270874112,
+        "reusedInputBytes": 201326592,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 446727.4034,
+      "firstFrameMs": 3341.7969,
+      "frames": 2126,
+      "from": 2,
+      "fullMs": 540464.4347,
+      "medianFrameMs": 216.8448,
+      "newDetailMs": 19036.1799,
+      "p95FrameMs": 408.0203,
+      "resizedMs": 591.7860000000001,
+      "to": 4096
+    },
+    "final-up": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "auto / DX12 with default compiler",
+      "counters": {
+        "gpuDispatches": 157,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 8,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 317718528,
+        "readbackBytes": 284164096,
+        "reusedInputBytes": 50331648,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 146508.81,
+      "firstFrameMs": 5088.6411,
+      "frames": 631,
+      "from": 1024,
+      "fullMs": 174704.30959999998,
+      "medianFrameMs": 235.3261,
+      "newDetailMs": 146508.81,
+      "p95FrameMs": 456.90360000000004,
+      "resizedMs": 1044.6208,
+      "to": 2048
+    },
+    "final-down": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "auto / DX12 with default compiler",
+      "counters": {
+        "gpuDispatches": 117,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 7,
+          "directional_blur": 6,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 74448896,
+        "readbackBytes": 66060288,
+        "reusedInputBytes": 12582912,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 65207.6969,
+      "firstFrameMs": 4472.685399999999,
+      "frames": 236,
+      "from": 2048,
+      "fullMs": 80416.8815,
+      "medianFrameMs": 285.8963,
+      "newDetailMs": 65207.6969,
+      "p95FrameMs": 566.5159,
+      "resizedMs": 848.4831,
+      "to": 1024
+    },
+    "final-4k": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "auto / DX12 with default compiler",
+      "counters": {
+        "gpuDispatches": 187,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 10,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 1405091840,
+        "readbackBytes": 1270874112,
+        "reusedInputBytes": 201326592,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 258812.0851,
+      "firstFrameMs": 4378.816,
+      "frames": 1500,
+      "from": 2,
+      "fullMs": 321538.09369999997,
+      "medianFrameMs": 181.698,
+      "newDetailMs": 9021.8715,
+      "p95FrameMs": 360.2453,
+      "resizedMs": 393.3605,
+      "to": 4096
+    },
+    "default-up": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "auto / default Windows presentation",
+      "counters": {
+        "gpuDispatches": 157,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 8,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 317718528,
+        "readbackBytes": 284164096,
+        "reusedInputBytes": 50331648,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 73538.6566,
+      "firstFrameMs": 6445.4717,
+      "frames": 271,
+      "from": 1024,
+      "fullMs": 86164.2826,
+      "medianFrameMs": 286.6506,
+      "newDetailMs": 73538.6566,
+      "p95FrameMs": 388.4457,
+      "resizedMs": 789.8606,
+      "to": 2048
+    },
+    "default-down": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "auto / default Windows presentation",
+      "counters": {
+        "gpuDispatches": 117,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 7,
+          "directional_blur": 6,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 74448896,
+        "readbackBytes": 66060288,
+        "reusedInputBytes": 12582912,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 37467.0152,
+      "firstFrameMs": 3533.5199,
+      "frames": 169,
+      "from": 2048,
+      "fullMs": 42679.7347,
+      "medianFrameMs": 239.1461,
+      "newDetailMs": 37467.0152,
+      "p95FrameMs": 346.3543,
+      "resizedMs": 883.0664,
+      "to": 1024
+    },
+    "default-4k": {
+      "commit": "dc03d031ebbfacb5f0f041dda10fdd974bf2630d",
+      "route": "auto / default Windows presentation",
+      "counters": {
+        "gpuDispatches": 187,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 10,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 1405091840,
+        "readbackBytes": 1270874112,
+        "reusedInputBytes": 201326592,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 357551.6799,
+      "firstFrameMs": 3607.4213,
+      "frames": 1752,
+      "from": 2,
+      "fullMs": 438261.6372,
+      "medianFrameMs": 224.9878,
+      "newDetailMs": 17879.9108,
+      "p95FrameMs": 395.79150000000004,
+      "resizedMs": 434.6449,
+      "to": 4096
+    },
+    "quiet-published-down": {
+      "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+      "route": "auto / default, sequential after builds",
+      "errors": [],
+      "exactMs": 18059.4034,
+      "firstFrameMs": 3161.1369,
+      "frames": 95,
+      "from": 2048,
+      "fullMs": 19758.801,
+      "medianFrameMs": 185.7363,
+      "newDetailMs": 18059.4034,
+      "p95FrameMs": 267.8615,
+      "resizedMs": 326.32309999999995,
+      "to": 1024
+    },
+    "quiet-final-up": {
+      "commit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+      "route": "auto / default, sequential after builds",
+      "counters": {
+        "gpuDispatches": 149,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 8,
+          "directional_blur": 8,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 316669952,
+        "readbackBytes": 283115520,
+        "reusedInputBytes": 50331648,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 41418.7363,
+      "firstFrameMs": 3070.8316,
+      "frames": 266,
+      "from": 1024,
+      "fullMs": 50113.429500000006,
+      "medianFrameMs": 170.2242,
+      "newDetailMs": 41418.7363,
+      "p95FrameMs": 268.4866,
+      "resizedMs": 332.2336,
+      "to": 2048
+    },
+    "quiet-final-down": {
+      "commit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+      "route": "auto / default, sequential after builds",
+      "counters": {
+        "gpuDispatches": 116,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 7,
+          "directional_blur": 6,
+          "directional_warp": 16
+        },
+        "inputUploadBytes": 66060288,
+        "readbackBytes": 61865984,
+        "reusedInputBytes": 12582912,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 18664.0709,
+      "firstFrameMs": 2737.804,
+      "frames": 119,
+      "from": 2048,
+      "fullMs": 20502.3378,
+      "medianFrameMs": 163.63,
+      "newDetailMs": 18664.0709,
+      "p95FrameMs": 272.3457,
+      "resizedMs": 507.48839999999996,
+      "to": 1024
+    },
+    "quiet-final-4k": {
+      "commit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+      "route": "auto / default, sequential after builds",
+      "counters": {
+        "gpuDispatches": 187,
+        "gpuOperations": {
+          "blend": 16,
+          "blur": 9,
+          "directional_blur": 10,
+          "directional_warp": 17
+        },
+        "inputUploadBytes": 1405091840,
+        "readbackBytes": 1270874112,
+        "reusedInputBytes": 201326592,
+        "topLevelCacheHits": 2,
+        "topLevelEvaluations": 142
+      },
+      "errors": [],
+      "exactMs": 202683.6878,
+      "firstFrameMs": 3059.8990000000003,
+      "frames": 1182,
+      "from": 2,
+      "fullMs": 244259.806,
+      "medianFrameMs": 178.9696,
+      "newDetailMs": 8469.105000000001,
+      "p95FrameMs": 304.2337,
+      "resizedMs": 384.61659999999995,
+      "to": 4096
+    }
+  },
+  "thumbnailValidationUs": {
+    "published": [
+      101788,
+      91861,
+      88016,
+      102005,
+      100763,
+      99031,
+      99455
+    ],
+    "revised": [
+      1337,
+      486,
+      560,
+      385,
+      407,
+      428,
+      396
+    ]
+  },
+  "editHistory": {
+    "original": {
+      "readyMs": 7038.099,
+      "reloadMs": [
+        6660.277,
+        6821.053,
+        6045.086
+      ],
+      "entries": 869,
+      "openMiB": 400.4609375,
+      "editsMiB": 3040.33984375,
+      "editMedianMs": 244.1515,
+      "editP95Ms": 516.8,
+      "undoMedianMs": 381.8155
+    },
+    "release": {
+      "readyMs": 1748.301,
+      "reloadMs": [
+        720.54,
+        779.817,
+        727.766
+      ],
+      "entries": 869,
+      "openMiB": 220.6328125,
+      "editsMiB": 390.0,
+      "editMedianMs": 18.3915,
+      "editP95Ms": 46.117,
+      "undoMedianMs": 13.017
+    },
+    "candidate": {
+      "readyMs": 1612.22,
+      "reloadMs": [
+        971.006,
+        695.211,
+        845.79
+      ],
+      "entries": 869,
+      "openMiB": 223.22265625,
+      "editsMiB": 391.69921875,
+      "editMedianMs": 17.9845,
+      "editP95Ms": 22.382,
+      "undoMedianMs": 12.719999999999999
+    }
+  },
+  "processLifetimeKiB": {
+    "published-auto": {
+      "empty": {
+        "processKiB": {
+          "workingSet": 180852,
+          "peakWorkingSet": 248716,
+          "private": 177272
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "opened": {
+        "processKiB": {
+          "workingSet": 206828,
+          "peakWorkingSet": 248716,
+          "private": 201556
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-1": {
+        "processKiB": {
+          "workingSet": 211480,
+          "peakWorkingSet": 248716,
+          "private": 205940
+        },
+        "cacheMib": 128,
+        "entries": 14,
+        "gpuFilters": true,
+        "retainedBytes": 27263112,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-16": {
+        "processKiB": {
+          "workingSet": 273056,
+          "peakWorkingSet": 276136,
+          "private": 267624
+        },
+        "cacheMib": 128,
+        "entries": 44,
+        "gpuFilters": true,
+        "retainedBytes": 90177672,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-32": {
+        "processKiB": {
+          "workingSet": 314256,
+          "peakWorkingSet": 321436,
+          "private": 308852
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-48": {
+        "processKiB": {
+          "workingSet": 314616,
+          "peakWorkingSet": 321796,
+          "private": 309164
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "before-close": {
+        "processKiB": {
+          "workingSet": 314644,
+          "peakWorkingSet": 321816,
+          "private": 309160
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "closed": {
+        "processKiB": {
+          "workingSet": 185512,
+          "peakWorkingSet": 321816,
+          "private": 179748
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "reopened": {
+        "processKiB": {
+          "workingSet": 208068,
+          "peakWorkingSet": 321816,
+          "private": 202340
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      }
+    },
+    "published-gpu": {
+      "empty": {
+        "processKiB": {
+          "workingSet": 179204,
+          "peakWorkingSet": 233696,
+          "private": 176048
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "opened": {
+        "processKiB": {
+          "workingSet": 345484,
+          "peakWorkingSet": 349552,
+          "private": 569636
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": 204840,
+          "shared": 79148
+        }
+      },
+      "edit-1": {
+        "processKiB": {
+          "workingSet": 349704,
+          "peakWorkingSet": 349704,
+          "private": 573720
+        },
+        "cacheMib": 128,
+        "entries": 14,
+        "gpuFilters": true,
+        "retainedBytes": 27263112,
+        "gpuKiB": {
+          "dedicated": 204840,
+          "shared": 79148
+        }
+      },
+      "edit-16": {
+        "processKiB": {
+          "workingSet": 411260,
+          "peakWorkingSet": 411260,
+          "private": 635380
+        },
+        "cacheMib": 128,
+        "entries": 44,
+        "gpuFilters": true,
+        "retainedBytes": 90177672,
+        "gpuKiB": {
+          "dedicated": 204840,
+          "shared": 79148
+        }
+      },
+      "edit-32": {
+        "processKiB": {
+          "workingSet": 438196,
+          "peakWorkingSet": 442296,
+          "private": 647328
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": 204840,
+          "shared": 79148
+        }
+      },
+      "edit-48": {
+        "processKiB": {
+          "workingSet": 438204,
+          "peakWorkingSet": 442304,
+          "private": 647328
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": 204840,
+          "shared": 79148
+        }
+      },
+      "before-close": {
+        "processKiB": {
+          "workingSet": 438244,
+          "peakWorkingSet": 442348,
+          "private": 647328
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": 204840,
+          "shared": 79148
+        }
+      },
+      "closed": {
+        "processKiB": {
+          "workingSet": 309220,
+          "peakWorkingSet": 442348,
+          "private": 419300
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": 1096,
+          "shared": 7184
+        }
+      },
+      "reopened": {
+        "processKiB": {
+          "workingSet": 348028,
+          "peakWorkingSet": 442348,
+          "private": 569940
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": 204844,
+          "shared": 79148
+        }
+      }
+    },
+    "final-auto": {
+      "empty": {
+        "processKiB": {
+          "workingSet": 180300,
+          "peakWorkingSet": 226504,
+          "private": 176320
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "opened": {
+        "processKiB": {
+          "workingSet": 205964,
+          "peakWorkingSet": 226504,
+          "private": 199960
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-1": {
+        "processKiB": {
+          "workingSet": 210424,
+          "peakWorkingSet": 226504,
+          "private": 204340
+        },
+        "cacheMib": 128,
+        "entries": 14,
+        "gpuFilters": true,
+        "retainedBytes": 27263112,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-16": {
+        "processKiB": {
+          "workingSet": 271960,
+          "peakWorkingSet": 275040,
+          "private": 265976
+        },
+        "cacheMib": 128,
+        "entries": 44,
+        "gpuFilters": true,
+        "retainedBytes": 90177672,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-32": {
+        "processKiB": {
+          "workingSet": 313208,
+          "peakWorkingSet": 320388,
+          "private": 307300
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "edit-48": {
+        "processKiB": {
+          "workingSet": 313668,
+          "peakWorkingSet": 320848,
+          "private": 307752
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "before-close": {
+        "processKiB": {
+          "workingSet": 313704,
+          "peakWorkingSet": 320872,
+          "private": 307752
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "closed": {
+        "processKiB": {
+          "workingSet": 184568,
+          "peakWorkingSet": 320872,
+          "private": 178352
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "reopened": {
+        "processKiB": {
+          "workingSet": 207124,
+          "peakWorkingSet": 320872,
+          "private": 200948
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      }
+    },
+    "final-dx12-gpu": {
+      "empty": {
+        "processKiB": {
+          "workingSet": 177804,
+          "peakWorkingSet": 204940,
+          "private": 173400
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": null,
+          "shared": null
+        }
+      },
+      "opened": {
+        "processKiB": {
+          "workingSet": 411308,
+          "peakWorkingSet": 415376,
+          "private": 603076
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      },
+      "edit-1": {
+        "processKiB": {
+          "workingSet": 415584,
+          "peakWorkingSet": 415584,
+          "private": 606868
+        },
+        "cacheMib": 128,
+        "entries": 14,
+        "gpuFilters": true,
+        "retainedBytes": 27263112,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      },
+      "edit-16": {
+        "processKiB": {
+          "workingSet": 472060,
+          "peakWorkingSet": 472060,
+          "private": 656340
+        },
+        "cacheMib": 128,
+        "entries": 44,
+        "gpuFilters": true,
+        "retainedBytes": 90177672,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      },
+      "edit-32": {
+        "processKiB": {
+          "workingSet": 513064,
+          "peakWorkingSet": 517164,
+          "private": 697424
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      },
+      "edit-48": {
+        "processKiB": {
+          "workingSet": 513064,
+          "peakWorkingSet": 517164,
+          "private": 697424
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      },
+      "before-close": {
+        "processKiB": {
+          "workingSet": 513420,
+          "peakWorkingSet": 517524,
+          "private": 697796
+        },
+        "cacheMib": 128,
+        "entries": 64,
+        "gpuFilters": true,
+        "retainedBytes": 132120712,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      },
+      "closed": {
+        "processKiB": {
+          "workingSet": 362712,
+          "peakWorkingSet": 517524,
+          "private": 524940
+        },
+        "cacheMib": 128,
+        "entries": 0,
+        "gpuFilters": true,
+        "retainedBytes": 0,
+        "gpuKiB": {
+          "dedicated": 0,
+          "shared": 0
+        }
+      },
+      "reopened": {
+        "processKiB": {
+          "workingSet": 543244,
+          "peakWorkingSet": 547348,
+          "private": 724228
+        },
+        "cacheMib": 128,
+        "entries": 12,
+        "gpuFilters": true,
+        "retainedBytes": 23068808,
+        "gpuKiB": {
+          "dedicated": 179456,
+          "shared": 158256
+        }
+      }
+    }
+  },
+  "cachePressure": [
+    {
+      "work": "history-pressure",
+      "count": 4096,
+      "trial": 1,
+      "report_ms": 136.97,
+      "cook_ms": 37.31679916381836,
+      "trim_ms": 4.099,
+      "before": 4096,
+      "after": 1024
+    },
+    {
+      "work": "history-pressure",
+      "count": 4096,
+      "trial": 2,
+      "report_ms": 124.501,
+      "cook_ms": 39.21179962158203,
+      "trim_ms": 4.337,
+      "before": 4096,
+      "after": 1024
+    },
+    {
+      "work": "history-pressure",
+      "count": 4096,
+      "trial": 3,
+      "report_ms": 123.053,
+      "cook_ms": 38.47529983520508,
+      "trim_ms": 4.646,
+      "before": 4096,
+      "after": 1024
+    },
+    {
+      "work": "history-pressure",
+      "count": 8192,
+      "trial": 1,
+      "report_ms": 251.907,
+      "cook_ms": 74.24690246582031,
+      "trim_ms": 10.862,
+      "before": 8192,
+      "after": 1024
+    },
+    {
+      "work": "history-pressure",
+      "count": 8192,
+      "trial": 2,
+      "report_ms": 256.403,
+      "cook_ms": 83.42400360107422,
+      "trim_ms": 35.056,
+      "before": 8192,
+      "after": 1024
+    },
+    {
+      "work": "history-pressure",
+      "count": 8192,
+      "trial": 3,
+      "report_ms": 264.185,
+      "cook_ms": 79.67739868164062,
+      "trim_ms": 10.013,
+      "before": 8192,
+      "after": 1024
+    }
+  ],
+  "branchWorkers": {
+    "1": {
+      "cpuColdMs": 135317.9,
+      "ninePng16Identical": true
+    },
+    "4": {
+      "cpuColdMs": 88176.6,
+      "ninePng16Identical": true
+    }
+  },
+  "shippingProducts": {
+    "source": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+    "desktopSha256": "3dc4c2cc76e83a6979e5c61814f74a770ff6012ad7989266bb08eefc2fcc97e2",
+    "desktopVersionCommit": "ce85ccf",
+    "initialCliSha256": "ee3ee49b27ea7b15f1260f2f58a1663559c4e363203b20fbdf5e4728b9506f32",
+    "initialCliVersionCommit": "9444f44",
+    "stampedCliSha256": "2d6b479842a4413be6e0123d29a3868aaeccb777f14e6d8c4e77715e5761240d",
+    "stampedCliVersionCommit": "ce85ccf"
+  },
+  "connectedSwitch": {
+    "cpu": {
+      "sha256": "a01f6ba370a8288587d39665e735f31a4e07bb077a8f766c581daab8184fd090",
+      "cooks": [
+        {
+          "ms": 2172.446533203125,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 2434.572021484375,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 2256.529541015625,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 1581.4696044921875,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ]
+    },
+    "dx12": {
+      "sha256": "a01f6ba370a8288587d39665e735f31a4e07bb077a8f766c581daab8184fd090",
+      "cooks": [
+        {
+          "ms": 3797.7216796875,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 1514.3612060546875,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 1268.86669921875,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 1303.978759765625,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        }
+      ]
+    },
+    "vulkan": {
+      "sha256": "a01f6ba370a8288587d39665e735f31a4e07bb077a8f766c581daab8184fd090",
+      "cooks": [
+        {
+          "ms": 2563.498046875,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 1141.4207763671875,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 812.6116943359375,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 1159.7303466796875,
+          "gpuOperations": {
+            "blend": 1,
+            "directional_warp": 1
+          },
+          "gpuDispatches": 2,
+          "gpuTransfers": {
+            "inputUploadBytes": 50331648,
+            "readbackBytes": 16777216,
+            "reusedInputBytes": 0
+          }
+        }
+      ]
+    },
+    "fallback": {
+      "sha256": "a01f6ba370a8288587d39665e735f31a4e07bb077a8f766c581daab8184fd090",
+      "cooks": [
+        {
+          "ms": 3218.075927734375,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 3077.27294921875,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 2657.25341796875,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        },
+        {
+          "ms": 2931.527587890625,
+          "gpuOperations": {},
+          "gpuDispatches": 0,
+          "gpuTransfers": {
+            "inputUploadBytes": 0,
+            "readbackBytes": 0,
+            "reusedInputBytes": 0
+          }
+        }
+      ]
+    }
+  },
+  "workerPng16": {
+    "default-up": {
+      "mapsCompared": 18,
+      "editor": {
+        "counters": {
+          "gpuDispatches": 157,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 317718528,
+          "readbackBytes": 284164096,
+          "reusedInputBytes": 50331648,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 46711.4684,
+        "firstFrameMs": 3252.9469999999997,
+        "frames": 237,
+        "from": 1024,
+        "fullMs": 54954.3244,
+        "medianFrameMs": 209.66770000000002,
+        "newDetailMs": 46711.4684,
+        "p95FrameMs": 273.5492,
+        "resizedMs": 483.1005,
+        "to": 2048
+      },
+      "mismatches": [],
+      "passed": true
+    },
+    "default-down": {
+      "mapsCompared": 18,
+      "editor": {
+        "counters": {
+          "gpuDispatches": 116,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 16
+          },
+          "inputUploadBytes": 66060288,
+          "readbackBytes": 61865984,
+          "reusedInputBytes": 12582912,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 16348.7339,
+        "firstFrameMs": 2812.1244,
+        "frames": 78,
+        "from": 2048,
+        "fullMs": 18593.2193,
+        "medianFrameMs": 217.4844,
+        "newDetailMs": 16348.7339,
+        "p95FrameMs": 301.2587,
+        "resizedMs": 429.3034,
+        "to": 1024
+      },
+      "mismatches": [],
+      "passed": true
+    },
+    "default-4k": {
+      "mapsCompared": 18,
+      "editor": {
+        "counters": {
+          "gpuDispatches": 187,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 10,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 1405091840,
+          "readbackBytes": 1270874112,
+          "reusedInputBytes": 201326592,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 210884.1972,
+        "firstFrameMs": 2961.9553,
+        "frames": 1319,
+        "from": 2,
+        "fullMs": 257370.5109,
+        "medianFrameMs": 177.2672,
+        "newDetailMs": 8871.7773,
+        "p95FrameMs": 298.197,
+        "resizedMs": 692.8519,
+        "to": 4096
+      },
+      "mismatches": [],
+      "passed": true
+    },
+    "dx12-up": {
+      "mapsCompared": 18,
+      "editor": {
+        "counters": {
+          "gpuDispatches": 156,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 16
+          },
+          "inputUploadBytes": 284164096,
+          "readbackBytes": 267386880,
+          "reusedInputBytes": 50331648,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 43365.5284,
+        "firstFrameMs": 2995.5569,
+        "frames": 309,
+        "from": 1024,
+        "fullMs": 51656.2863,
+        "medianFrameMs": 167.5115,
+        "newDetailMs": 43365.5284,
+        "p95FrameMs": 250.16230000000002,
+        "resizedMs": 483.7461,
+        "to": 2048
+      },
+      "mismatches": [],
+      "passed": true
+    },
+    "dx12-down": {
+      "mapsCompared": 18,
+      "editor": {
+        "counters": {
+          "gpuDispatches": 107,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 6,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 70254592,
+          "readbackBytes": 61865984,
+          "reusedInputBytes": 12582912,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 16607.0688,
+        "firstFrameMs": 4451.068700000001,
+        "frames": 93,
+        "from": 2048,
+        "fullMs": 19175.2257,
+        "medianFrameMs": 184.4531,
+        "newDetailMs": 16607.0688,
+        "p95FrameMs": 314.68,
+        "resizedMs": 427.2228,
+        "to": 1024
+      },
+      "mismatches": [],
+      "passed": true
+    },
+    "dx12-4k": {
+      "mapsCompared": 18,
+      "editor": {
+        "counters": {
+          "gpuDispatches": 187,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 10,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 1405091840,
+          "readbackBytes": 1270874112,
+          "reusedInputBytes": 201326592,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 214107.76440000001,
+        "firstFrameMs": 2653.3855,
+        "frames": 1654,
+        "from": 2,
+        "fullMs": 259006.4698,
+        "medianFrameMs": 146.3292,
+        "newDetailMs": 9324.5487,
+        "p95FrameMs": 232.4532,
+        "resizedMs": 416.9236,
+        "to": 4096
+      },
+      "mismatches": [],
+      "passed": true
+    }
+  },
+  "windowsFileReplacement": {
+    "original": [
+      {
+        "format": "sbs",
+        "error": 5,
+        "editorSaveError": 5,
+        "oldSha256": "63b0ec48a45856507c9291d100488082fdbcaaf0ec347789ef248aafb9c58442",
+        "retriedSha256": "f2dca039244df3c01bd4002af1221a87bf4772f918fb457348dcddb244915a17",
+        "reopenedNodes": 1
+      },
+      {
+        "format": "mcraft",
+        "error": 5,
+        "editorSaveError": 5,
+        "oldSha256": "50d06c93491e9c3c8ad94be98f544fa3eaa2656a32173349ee199ab189505a3a",
+        "retriedSha256": "4d9aff9dc9fc33d7e9bad7b50e4555de0627241eca94ee32b7b46db734fdc2c9",
+        "reopenedNodes": 1
+      }
+    ],
+    "release": [
+      {
+        "format": "sbs",
+        "error": 5,
+        "editorSaveError": 5,
+        "oldSha256": "406c42aebd3fc1a9018884f5909c92e245ff08b7e3ae4ec85c32b1fa7c15a244",
+        "retriedSha256": "19df693e7c20e267f9371822fc3687883b4d3b4d9d822cf15775d7cb03cf4484",
+        "reopenedNodes": 1
+      },
+      {
+        "format": "mcraft",
+        "error": 5,
+        "editorSaveError": 5,
+        "oldSha256": "5c69a9f8a871fc54a38d48dbe1accc401196bf310d02e7eea8f501b4a461ff0c",
+        "retriedSha256": "907ecacaadea96bb6f0c142adf1943f6d5782590d7b0e2c7d67437295713ad73",
+        "reopenedNodes": 1
+      }
+    ],
+    "candidate": [
+      {
+        "format": "sbs",
+        "error": 5,
+        "editorSaveError": 5,
+        "oldSha256": "406c42aebd3fc1a9018884f5909c92e245ff08b7e3ae4ec85c32b1fa7c15a244",
+        "retriedSha256": "19df693e7c20e267f9371822fc3687883b4d3b4d9d822cf15775d7cb03cf4484",
+        "reopenedNodes": 1
+      },
+      {
+        "format": "mcraft",
+        "error": 5,
+        "editorSaveError": 5,
+        "oldSha256": "5c69a9f8a871fc54a38d48dbe1accc401196bf310d02e7eea8f501b4a461ff0c",
+        "retriedSha256": "907ecacaadea96bb6f0c142adf1943f6d5782590d7b0e2c7d67437295713ad73",
+        "reopenedNodes": 1
+      }
+    ]
+  },
+  "graphGestures": {
+    "published-wired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 217.237,
+        "p95Ms": 295.605
+      },
+      "pan": {
+        "medianMs": 164.193,
+        "p95Ms": 268.978
+      },
+      "zoom": {
+        "medianMs": 160.15,
+        "p95Ms": 231.502
+      },
+      "selection": {
+        "medianMs": 162.934,
+        "p95Ms": 250.402
+      },
+      "delete": {
+        "medianMs": 241.931,
+        "p95Ms": 332.132
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "published-wired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 739.82,
+        "p95Ms": 1112.807
+      },
+      "pan": {
+        "medianMs": 744.909,
+        "p95Ms": 956.516
+      },
+      "zoom": {
+        "medianMs": 783.481,
+        "p95Ms": 932.835
+      },
+      "selection": {
+        "medianMs": 805.846,
+        "p95Ms": 913.27
+      },
+      "delete": {
+        "medianMs": 928.971,
+        "p95Ms": 1046.395
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "published-unwired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 204.332,
+        "p95Ms": 241.299
+      },
+      "pan": {
+        "medianMs": 193.487,
+        "p95Ms": 234.134
+      },
+      "zoom": {
+        "medianMs": 195.934,
+        "p95Ms": 253.697
+      },
+      "selection": {
+        "medianMs": 151.093,
+        "p95Ms": 189.504
+      },
+      "delete": {
+        "medianMs": 213.989,
+        "p95Ms": 297.776
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "published-unwired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 962.652,
+        "p95Ms": 1135.035
+      },
+      "pan": {
+        "medianMs": 861.72,
+        "p95Ms": 939.587
+      },
+      "zoom": {
+        "medianMs": 776.916,
+        "p95Ms": 952.639
+      },
+      "selection": {
+        "medianMs": 789.818,
+        "p95Ms": 876.622
+      },
+      "delete": {
+        "medianMs": 823.345,
+        "p95Ms": 942.34
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "beforePortReuse-wired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 261.135,
+        "p95Ms": 496.993
+      },
+      "pan": {
+        "medianMs": 312.759,
+        "p95Ms": 350.619
+      },
+      "zoom": {
+        "medianMs": 211.349,
+        "p95Ms": 248.968
+      },
+      "selection": {
+        "medianMs": 201.063,
+        "p95Ms": 289.405
+      },
+      "delete": {
+        "medianMs": 314.675,
+        "p95Ms": 354.46
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "beforePortReuse-wired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 1037.755,
+        "p95Ms": 1771.035
+      },
+      "pan": {
+        "medianMs": 1071.518,
+        "p95Ms": 1273.41
+      },
+      "zoom": {
+        "medianMs": 1108.131,
+        "p95Ms": 1387.602
+      },
+      "selection": {
+        "medianMs": 1032.096,
+        "p95Ms": 1265.62
+      },
+      "delete": {
+        "medianMs": 1283.596,
+        "p95Ms": 1414.752
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "beforePortReuse-unwired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 370.341,
+        "p95Ms": 445.439
+      },
+      "pan": {
+        "medianMs": 247.829,
+        "p95Ms": 318.694
+      },
+      "zoom": {
+        "medianMs": 248.983,
+        "p95Ms": 304.23
+      },
+      "selection": {
+        "medianMs": 213.43,
+        "p95Ms": 245.811
+      },
+      "delete": {
+        "medianMs": 277.49,
+        "p95Ms": 334.058
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "beforePortReuse-unwired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 1133.145,
+        "p95Ms": 1701.622
+      },
+      "pan": {
+        "medianMs": 1364.17,
+        "p95Ms": 1661.621
+      },
+      "zoom": {
+        "medianMs": 1214.645,
+        "p95Ms": 1746.423
+      },
+      "selection": {
+        "medianMs": 1217.752,
+        "p95Ms": 1629.62
+      },
+      "delete": {
+        "medianMs": 1279.434,
+        "p95Ms": 1501.786
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "final-wired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 335.815,
+        "p95Ms": 380.656
+      },
+      "pan": {
+        "medianMs": 215.698,
+        "p95Ms": 375.339
+      },
+      "zoom": {
+        "medianMs": 281.118,
+        "p95Ms": 434.865
+      },
+      "selection": {
+        "medianMs": 258.714,
+        "p95Ms": 325.697
+      },
+      "delete": {
+        "medianMs": 416.304,
+        "p95Ms": 661.492
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "final-wired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 1285.824,
+        "p95Ms": 1970.275
+      },
+      "pan": {
+        "medianMs": 1346.802,
+        "p95Ms": 2270.815
+      },
+      "zoom": {
+        "medianMs": 1324.849,
+        "p95Ms": 1835.63
+      },
+      "selection": {
+        "medianMs": 1536.448,
+        "p95Ms": 1641.38
+      },
+      "delete": {
+        "medianMs": 1745.034,
+        "p95Ms": 2089.911
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "final-unwired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 446.206,
+        "p95Ms": 501.694
+      },
+      "pan": {
+        "medianMs": 473.734,
+        "p95Ms": 533.334
+      },
+      "zoom": {
+        "medianMs": 380.717,
+        "p95Ms": 514.661
+      },
+      "selection": {
+        "medianMs": 307.223,
+        "p95Ms": 331.693
+      },
+      "delete": {
+        "medianMs": 440.099,
+        "p95Ms": 480.616
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "final-unwired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 1825.461,
+        "p95Ms": 2251.134
+      },
+      "pan": {
+        "medianMs": 1683.948,
+        "p95Ms": 2159.399
+      },
+      "zoom": {
+        "medianMs": 1601.076,
+        "p95Ms": 1663.629
+      },
+      "selection": {
+        "medianMs": 1630.076,
+        "p95Ms": 1710.693
+      },
+      "delete": {
+        "medianMs": 1768.764,
+        "p95Ms": 2056.383
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "pairedDrafts-wired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 166.269,
+        "p95Ms": 260.355
+      },
+      "pan": {
+        "medianMs": 158.176,
+        "p95Ms": 193.269
+      },
+      "zoom": {
+        "medianMs": 132.862,
+        "p95Ms": 220.228
+      },
+      "selection": {
+        "medianMs": 129.495,
+        "p95Ms": 195.792
+      },
+      "delete": {
+        "medianMs": 214.115,
+        "p95Ms": 321.689
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "pairedDrafts-wired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 693.375,
+        "p95Ms": 1024.864
+      },
+      "pan": {
+        "medianMs": 673.262,
+        "p95Ms": 957.375
+      },
+      "zoom": {
+        "medianMs": 679.088,
+        "p95Ms": 803.066
+      },
+      "selection": {
+        "medianMs": 694.508,
+        "p95Ms": 1042.11
+      },
+      "delete": {
+        "medianMs": 785.964,
+        "p95Ms": 1177.544
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    },
+    "pairedDrafts-unwired-normal": {
+      "passed": true,
+      "drag": {
+        "medianMs": 156.158,
+        "p95Ms": 194.929
+      },
+      "pan": {
+        "medianMs": 156.586,
+        "p95Ms": 180.502
+      },
+      "zoom": {
+        "medianMs": 153.465,
+        "p95Ms": 167.273
+      },
+      "selection": {
+        "medianMs": 137.179,
+        "p95Ms": 184.931
+      },
+      "delete": {
+        "medianMs": 161.722,
+        "p95Ms": 399.149
+      },
+      "cameraZoom": 1.0,
+      "visibleNodes": 14,
+      "authoredPorts": 19200
+    },
+    "pairedDrafts-unwired-overview": {
+      "passed": true,
+      "drag": {
+        "medianMs": 914.583,
+        "p95Ms": 1011.796
+      },
+      "pan": {
+        "medianMs": 669.567,
+        "p95Ms": 772.795
+      },
+      "zoom": {
+        "medianMs": 717.191,
+        "p95Ms": 1325.21
+      },
+      "selection": {
+        "medianMs": 673.834,
+        "p95Ms": 1314.44
+      },
+      "delete": {
+        "medianMs": 762.089,
+        "p95Ms": 1176.386
+      },
+      "cameraZoom": 0.09267526,
+      "visibleNodes": 800,
+      "authoredPorts": 19200
+    }
+  },
+  "pairedEditorPhases": {
+    "wired-normal": {
+      "passed": true,
+      "completeFrames": {
+        "drag": {
+          "medianMs": 185.569,
+          "p95Ms": 232.638
+        },
+        "pan": {
+          "medianMs": 162.765,
+          "p95Ms": 222.694
+        },
+        "zoom": {
+          "medianMs": 164.948,
+          "p95Ms": 218.852
+        },
+        "selection": {
+          "medianMs": 130.545,
+          "p95Ms": 150.162
+        },
+        "delete": {
+          "medianMs": 203.339,
+          "p95Ms": 426.373
+        }
+      },
+      "phases": {
+        "drag": {
+          "geometry_sync": {
+            "medianMs": 0.224,
+            "p95Ms": 0.284
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.858,
+            "p95Ms": 1.105
+          },
+          "wire_paint": {
+            "medianMs": 1.291,
+            "p95Ms": 1.696
+          },
+          "node_paint": {
+            "medianMs": 1.021,
+            "p95Ms": 1.274
+          },
+          "port_access": {
+            "medianMs": 0.53,
+            "p95Ms": 0.705
+          }
+        },
+        "pan": {
+          "geometry_sync": {
+            "medianMs": 0.161,
+            "p95Ms": 0.255
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.84,
+            "p95Ms": 1.363
+          },
+          "wire_paint": {
+            "medianMs": 1.142,
+            "p95Ms": 1.593
+          },
+          "node_paint": {
+            "medianMs": 0.773,
+            "p95Ms": 1.519
+          },
+          "port_access": {
+            "medianMs": 0.371,
+            "p95Ms": 0.606
+          }
+        },
+        "zoom": {
+          "geometry_sync": {
+            "medianMs": 0.189,
+            "p95Ms": 0.308
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.595,
+            "p95Ms": 1.05
+          },
+          "wire_paint": {
+            "medianMs": 0.878,
+            "p95Ms": 1.66
+          },
+          "node_paint": {
+            "medianMs": 1.23,
+            "p95Ms": 2.393
+          },
+          "port_access": {
+            "medianMs": 0.414,
+            "p95Ms": 0.565
+          }
+        },
+        "selection": {
+          "geometry_sync": {
+            "medianMs": 0.139,
+            "p95Ms": 0.205
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.666,
+            "p95Ms": 0.821
+          },
+          "wire_paint": {
+            "medianMs": 0.846,
+            "p95Ms": 0.936
+          },
+          "node_paint": {
+            "medianMs": 0.687,
+            "p95Ms": 0.774
+          },
+          "port_access": {
+            "medianMs": 0.345,
+            "p95Ms": 0.433
+          }
+        },
+        "delete": {
+          "geometry_sync": {
+            "medianMs": 0.945,
+            "p95Ms": 1.515
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.746,
+            "p95Ms": 1.025
+          },
+          "wire_paint": {
+            "medianMs": 0.931,
+            "p95Ms": 1.324
+          },
+          "node_paint": {
+            "medianMs": 0.749,
+            "p95Ms": 0.923
+          },
+          "port_access": {
+            "medianMs": 0.356,
+            "p95Ms": 0.558
+          }
+        }
+      }
+    },
+    "wired-overview": {
+      "passed": true,
+      "completeFrames": {
+        "drag": {
+          "medianMs": 794.466,
+          "p95Ms": 1532.588
+        },
+        "pan": {
+          "medianMs": 655.578,
+          "p95Ms": 738.593
+        },
+        "zoom": {
+          "medianMs": 661.694,
+          "p95Ms": 748.49
+        },
+        "selection": {
+          "medianMs": 654.906,
+          "p95Ms": 957.876
+        },
+        "delete": {
+          "medianMs": 647.846,
+          "p95Ms": 799.223
+        }
+      },
+      "phases": {
+        "drag": {
+          "geometry_sync": {
+            "medianMs": 0.194,
+            "p95Ms": 0.352
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.717,
+            "p95Ms": 1.109
+          },
+          "wire_paint": {
+            "medianMs": 0.963,
+            "p95Ms": 1.848
+          },
+          "node_paint": {
+            "medianMs": 34.037,
+            "p95Ms": 55.531
+          },
+          "port_access": {
+            "medianMs": 15.555,
+            "p95Ms": 27.595
+          }
+        },
+        "pan": {
+          "geometry_sync": {
+            "medianMs": 0.175,
+            "p95Ms": 0.244
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.709,
+            "p95Ms": 0.945
+          },
+          "wire_paint": {
+            "medianMs": 0.88,
+            "p95Ms": 1.099
+          },
+          "node_paint": {
+            "medianMs": 33.102,
+            "p95Ms": 37.66
+          },
+          "port_access": {
+            "medianMs": 14.899,
+            "p95Ms": 16.698
+          }
+        },
+        "zoom": {
+          "geometry_sync": {
+            "medianMs": 0.151,
+            "p95Ms": 0.226
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.691,
+            "p95Ms": 0.896
+          },
+          "wire_paint": {
+            "medianMs": 0.873,
+            "p95Ms": 1.15
+          },
+          "node_paint": {
+            "medianMs": 33.712,
+            "p95Ms": 38.627
+          },
+          "port_access": {
+            "medianMs": 13.932,
+            "p95Ms": 17.394
+          }
+        },
+        "selection": {
+          "geometry_sync": {
+            "medianMs": 0.152,
+            "p95Ms": 0.223
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.758,
+            "p95Ms": 1.163
+          },
+          "wire_paint": {
+            "medianMs": 0.953,
+            "p95Ms": 1.806
+          },
+          "node_paint": {
+            "medianMs": 33.753,
+            "p95Ms": 50.879
+          },
+          "port_access": {
+            "medianMs": 14.209,
+            "p95Ms": 22.034
+          }
+        },
+        "delete": {
+          "geometry_sync": {
+            "medianMs": 0.99,
+            "p95Ms": 1.218
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.762,
+            "p95Ms": 1.033
+          },
+          "wire_paint": {
+            "medianMs": 0.931,
+            "p95Ms": 1.103
+          },
+          "node_paint": {
+            "medianMs": 33.485,
+            "p95Ms": 38.544
+          },
+          "port_access": {
+            "medianMs": 14.564,
+            "p95Ms": 16.193
+          }
+        }
+      }
+    },
+    "unwired-normal": {
+      "passed": true,
+      "completeFrames": {
+        "drag": {
+          "medianMs": 127.357,
+          "p95Ms": 135.317
+        },
+        "pan": {
+          "medianMs": 123.65,
+          "p95Ms": 136.365
+        },
+        "zoom": {
+          "medianMs": 124.929,
+          "p95Ms": 137.94
+        },
+        "selection": {
+          "medianMs": 134.648,
+          "p95Ms": 145.0
+        },
+        "delete": {
+          "medianMs": 129.386,
+          "p95Ms": 148.972
+        }
+      },
+      "phases": {
+        "drag": {
+          "geometry_sync": {
+            "medianMs": 0.024,
+            "p95Ms": 0.042
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.002,
+            "p95Ms": 0.003
+          },
+          "wire_paint": {
+            "medianMs": 0.005,
+            "p95Ms": 0.006
+          },
+          "node_paint": {
+            "medianMs": 0.981,
+            "p95Ms": 1.173
+          },
+          "port_access": {
+            "medianMs": 0.513,
+            "p95Ms": 0.591
+          }
+        },
+        "pan": {
+          "geometry_sync": {
+            "medianMs": 0.023,
+            "p95Ms": 0.025
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.002,
+            "p95Ms": 0.003
+          },
+          "wire_paint": {
+            "medianMs": 0.005,
+            "p95Ms": 0.006
+          },
+          "node_paint": {
+            "medianMs": 0.986,
+            "p95Ms": 1.104
+          },
+          "port_access": {
+            "medianMs": 0.598,
+            "p95Ms": 0.697
+          }
+        },
+        "zoom": {
+          "geometry_sync": {
+            "medianMs": 0.023,
+            "p95Ms": 0.025
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.002,
+            "p95Ms": 0.002
+          },
+          "wire_paint": {
+            "medianMs": 0.005,
+            "p95Ms": 0.006
+          },
+          "node_paint": {
+            "medianMs": 1.06,
+            "p95Ms": 1.628
+          },
+          "port_access": {
+            "medianMs": 0.533,
+            "p95Ms": 0.66
+          }
+        },
+        "selection": {
+          "geometry_sync": {
+            "medianMs": 0.023,
+            "p95Ms": 0.034
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.002,
+            "p95Ms": 0.003
+          },
+          "wire_paint": {
+            "medianMs": 0.005,
+            "p95Ms": 0.005
+          },
+          "node_paint": {
+            "medianMs": 0.974,
+            "p95Ms": 1.061
+          },
+          "port_access": {
+            "medianMs": 0.515,
+            "p95Ms": 0.61
+          }
+        },
+        "delete": {
+          "geometry_sync": {
+            "medianMs": 0.02,
+            "p95Ms": 0.045
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.002,
+            "p95Ms": 0.002
+          },
+          "wire_paint": {
+            "medianMs": 0.004,
+            "p95Ms": 0.005
+          },
+          "node_paint": {
+            "medianMs": 0.671,
+            "p95Ms": 0.744
+          },
+          "port_access": {
+            "medianMs": 0.38,
+            "p95Ms": 0.453
+          }
+        }
+      }
+    },
+    "unwired-overview": {
+      "passed": true,
+      "completeFrames": {
+        "drag": {
+          "medianMs": 762.498,
+          "p95Ms": 926.578
+        },
+        "pan": {
+          "medianMs": 689.734,
+          "p95Ms": 1486.973
+        },
+        "zoom": {
+          "medianMs": 685.321,
+          "p95Ms": 1255.997
+        },
+        "selection": {
+          "medianMs": 777.428,
+          "p95Ms": 1184.647
+        },
+        "delete": {
+          "medianMs": 780.334,
+          "p95Ms": 992.733
+        }
+      },
+      "phases": {
+        "drag": {
+          "geometry_sync": {
+            "medianMs": 0.037,
+            "p95Ms": 0.063
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.013,
+            "p95Ms": 0.022
+          },
+          "wire_paint": {
+            "medianMs": 0.012,
+            "p95Ms": 0.04
+          },
+          "node_paint": {
+            "medianMs": 44.603,
+            "p95Ms": 53.368
+          },
+          "port_access": {
+            "medianMs": 17.942,
+            "p95Ms": 20.959
+          }
+        },
+        "pan": {
+          "geometry_sync": {
+            "medianMs": 0.041,
+            "p95Ms": 0.078
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.014,
+            "p95Ms": 0.03
+          },
+          "wire_paint": {
+            "medianMs": 0.018,
+            "p95Ms": 0.055
+          },
+          "node_paint": {
+            "medianMs": 38.035,
+            "p95Ms": 76.765
+          },
+          "port_access": {
+            "medianMs": 19.758,
+            "p95Ms": 27.53
+          }
+        },
+        "zoom": {
+          "geometry_sync": {
+            "medianMs": 0.052,
+            "p95Ms": 0.087
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.016,
+            "p95Ms": 0.029
+          },
+          "wire_paint": {
+            "medianMs": 0.02,
+            "p95Ms": 0.035
+          },
+          "node_paint": {
+            "medianMs": 37.352,
+            "p95Ms": 70.143
+          },
+          "port_access": {
+            "medianMs": 16.791,
+            "p95Ms": 27.723
+          }
+        },
+        "selection": {
+          "geometry_sync": {
+            "medianMs": 0.052,
+            "p95Ms": 0.059
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.015,
+            "p95Ms": 0.059
+          },
+          "wire_paint": {
+            "medianMs": 0.02,
+            "p95Ms": 0.05
+          },
+          "node_paint": {
+            "medianMs": 42.924,
+            "p95Ms": 66.953
+          },
+          "port_access": {
+            "medianMs": 20.286,
+            "p95Ms": 29.597
+          }
+        },
+        "delete": {
+          "geometry_sync": {
+            "medianMs": 0.059,
+            "p95Ms": 0.082
+          },
+          "wire_hit_geometry": {
+            "medianMs": 0.015,
+            "p95Ms": 0.043
+          },
+          "wire_paint": {
+            "medianMs": 0.019,
+            "p95Ms": 0.036
+          },
+          "node_paint": {
+            "medianMs": 39.091,
+            "p95Ms": 52.036
+          },
+          "port_access": {
+            "medianMs": 19.892,
+            "p95Ms": 26.252
+          }
+        }
+      }
+    }
+  },
+  "overviewComparison": [
+    {
+      "order": 1,
+      "wiring": "wired",
+      "build": "before",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 731.057,
+          "p95Ms": 1014.458
+        },
+        "pan": {
+          "medianMs": 715.409,
+          "p95Ms": 877.03
+        },
+        "zoom": {
+          "medianMs": 747.643,
+          "p95Ms": 1281.245
+        },
+        "selection": {
+          "medianMs": 559.287,
+          "p95Ms": 1056.468
+        },
+        "delete": {
+          "medianMs": 653.751,
+          "p95Ms": 701.667
+        }
+      }
+    },
+    {
+      "order": 1,
+      "wiring": "unwired",
+      "build": "before",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 616.435,
+          "p95Ms": 714.748
+        },
+        "pan": {
+          "medianMs": 723.197,
+          "p95Ms": 1296.714
+        },
+        "zoom": {
+          "medianMs": 736.161,
+          "p95Ms": 1107.17
+        },
+        "selection": {
+          "medianMs": 720.018,
+          "p95Ms": 842.187
+        },
+        "delete": {
+          "medianMs": 843.762,
+          "p95Ms": 1703.54
+        }
+      }
+    },
+    {
+      "order": 2,
+      "wiring": "wired",
+      "build": "after",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 728.239,
+          "p95Ms": 1112.039
+        },
+        "pan": {
+          "medianMs": 796.739,
+          "p95Ms": 1524.014
+        },
+        "zoom": {
+          "medianMs": 727.444,
+          "p95Ms": 842.632
+        },
+        "selection": {
+          "medianMs": 739.752,
+          "p95Ms": 1577.164
+        },
+        "delete": {
+          "medianMs": 798.957,
+          "p95Ms": 914.141
+        }
+      }
+    },
+    {
+      "order": 2,
+      "wiring": "unwired",
+      "build": "after",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 766.56,
+          "p95Ms": 944.199
+        },
+        "pan": {
+          "medianMs": 702.852,
+          "p95Ms": 1053.05
+        },
+        "zoom": {
+          "medianMs": 692.101,
+          "p95Ms": 1472.276
+        },
+        "selection": {
+          "medianMs": 716.392,
+          "p95Ms": 1473.523
+        },
+        "delete": {
+          "medianMs": 772.072,
+          "p95Ms": 1296.567
+        }
+      }
+    },
+    {
+      "order": 3,
+      "wiring": "wired",
+      "build": "after",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 675.278,
+          "p95Ms": 871.651
+        },
+        "pan": {
+          "medianMs": 660.41,
+          "p95Ms": 789.964
+        },
+        "zoom": {
+          "medianMs": 725.492,
+          "p95Ms": 1562.863
+        },
+        "selection": {
+          "medianMs": 683.093,
+          "p95Ms": 1068.046
+        },
+        "delete": {
+          "medianMs": 777.635,
+          "p95Ms": 1080.753
+        }
+      }
+    },
+    {
+      "order": 3,
+      "wiring": "unwired",
+      "build": "after",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 792.13,
+          "p95Ms": 969.056
+        },
+        "pan": {
+          "medianMs": 730.209,
+          "p95Ms": 946.313
+        },
+        "zoom": {
+          "medianMs": 689.424,
+          "p95Ms": 1175.044
+        },
+        "selection": {
+          "medianMs": 684.213,
+          "p95Ms": 766.107
+        },
+        "delete": {
+          "medianMs": 809.22,
+          "p95Ms": 1118.165
+        }
+      }
+    },
+    {
+      "order": 4,
+      "wiring": "wired",
+      "build": "before",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 718.253,
+          "p95Ms": 997.976
+        },
+        "pan": {
+          "medianMs": 732.127,
+          "p95Ms": 1530.049
+        },
+        "zoom": {
+          "medianMs": 723.657,
+          "p95Ms": 798.176
+        },
+        "selection": {
+          "medianMs": 712.959,
+          "p95Ms": 774.941
+        },
+        "delete": {
+          "medianMs": 842.949,
+          "p95Ms": 1667.898
+        }
+      }
+    },
+    {
+      "order": 4,
+      "wiring": "unwired",
+      "build": "before",
+      "passed": true,
+      "gestures": {
+        "drag": {
+          "medianMs": 740.878,
+          "p95Ms": 999.13
+        },
+        "pan": {
+          "medianMs": 691.166,
+          "p95Ms": 747.442
+        },
+        "zoom": {
+          "medianMs": 686.112,
+          "p95Ms": 777.027
+        },
+        "selection": {
+          "medianMs": 697.455,
+          "p95Ms": 1052.235
+        },
+        "delete": {
+          "medianMs": 568.365,
+          "p95Ms": 591.418
+        }
+      }
+    }
+  ],
+  "testSources": {
+    "libraryTileUploads": "017698f71dfa4d187db9f36e7970d2c86e7252cb",
+    "nativeGraphsAndPanel": "2f81d0a7fb2ac4e8dc7b2110206f107badd30b2a",
+    "nativePanelCanvasRole": "e1956557f6d63fd20675d23dfa8b91aacdd1e5bd",
+    "materialEditorPortReuse": "7e2027528423df24e210832afae55f055b408aa1",
+    "nativeFinalGraphCheckout": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+    "nativeWorkerPng16Observer": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+    "nativeNormalConventionObserver": "52dec3a315ed3af7ec88451ba39e5e8233c3a268",
+    "fileReplacementBothCallers": "237df2ac381fa542c4ad6c70f67349696576dbad",
+    "processMemoryCheckpoints": "fdda7c975dd205571c05d5cf59c89661cddf074b",
+    "sharedGraphAndFilters": "5d62215609bf3b4da83e6154cb95f99f14070788",
+    "pairedApplication": "237df2ac381fa542c4ad6c70f67349696576dbad",
+    "pairedFinalGraphApplication": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+    "pairedFinalLibraryCheckout": "e56f9cc7ac42e86cb098c7d1f60fa368f0bf8dee",
+    "pairedLockSha256Lf": "b08966671a9ea312a7e68ac0fb2e1e1a8047a3c129395fb65e3a0495d1a439de",
+    "mergedLibraryPin": "b8c299587211efa43d6dc7891924670b997d75ed"
+  },
+  "libraryTiles": {
+    "scrollSwitchAndReload": {
+      "renders": 1,
+      "textureUploads": 1,
+      "switchReady": true,
+      "reloadReady": true
+    },
+    "rendersByChange": {
+      "cold": 3,
+      "unchanged": 0,
+      "layout": 0,
+      "sharedBitmap": 2,
+      "independentBitmap": 1
+    },
+    "firstRestartMs": {
+      "blur_hq": {
+        "coldMs": 2214.0564,
+        "warmMs": 2.6357
+      },
+      "clouds_3": {
+        "coldMs": 11150.5565,
+        "warmMs": 6.9878
+      },
+      "bricks_001": {
+        "coldMs": 22413.345400000002,
+        "warmMs": 56.3526
+      }
+    },
+    "finalRestartMs": {
+      "blur_hq": {
+        "coldMs": 397.8325,
+        "warmMs": 2.8959
+      },
+      "clouds_3": {
+        "coldMs": 5093.731,
+        "warmMs": 6.806
+      },
+      "bricks_001": {
+        "coldMs": 8574.714399999999,
+        "warmMs": 41.5724
+      }
+    }
+  },
+  "nativeControls": {
+    "parentSize": {
+      "passed": true
+    },
+    "materialAssignment": {
+      "passed": true
+    },
+    "studioLighting": {
+      "passed": true,
+      "studioContrast": 160,
+      "frontLitContrast": 19
+    }
+  },
+  "graphObserversSha256": {
+    "published": "59f21a140dcf01b9dbaa86cb182a90860293823770615149521b4fac6d5d0354",
+    "beforePortReuse": "f5ac0a1d0e8e072cd6b3a11c23c94dbdad62af0f57c839623ae82bc40b031040",
+    "canvasRole": "e524ec7431c171aab741ce158b97a1eb384844cd0a18e7d36db5c4ab2ff1520b",
+    "final": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+    "pairedDrafts": "c24c4a469e21b88e844fe3bf5a8f4992be0b9973f7b9ae931bfb3345d2465baf",
+    "workerPng16": "5766f05593ded595663217c91cb8d3d2e3afe38842eb58759d36648b1bd4cbb9"
+  },
+  "testResults": {
+    "tileRelease": [
+      {
+        "result": "ok",
+        "passed": 14,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 372
+      }
+    ],
+    "engineIntegration": [
+      {
+        "result": "ok",
+        "passed": 230,
+        "failed": 0,
+        "ignored": 6,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "appDebug": [
+      {
+        "result": "ok",
+        "passed": 74,
+        "failed": 0,
+        "ignored": 2,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 102,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 16,
+        "failed": 0,
+        "ignored": 5,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 383,
+        "failed": 0,
+        "ignored": 3,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "appRelease": [
+      {
+        "result": "ok",
+        "passed": 74,
+        "failed": 0,
+        "ignored": 2,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 102,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 16,
+        "failed": 0,
+        "ignored": 5,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 383,
+        "failed": 0,
+        "ignored": 3,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "panicSweep": [
+      {
+        "result": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 24
+      }
+    ],
+    "everyNode": [
+      {
+        "result": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 420
+      }
+    ],
+    "renderViewSettings": [
+      {
+        "result": "ok",
+        "passed": 19,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "uiIntegration": [
+      {
+        "result": "ok",
+        "passed": 74,
+        "failed": 0,
+        "ignored": 4,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "pairedGraphInteractions": [
+      {
+        "result": "ok",
+        "passed": 37,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 349
+      }
+    ],
+    "pairedFormats": [
+      {
+        "result": "ok",
+        "passed": 106,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "normalMapAndResizeUi": [
+      {
+        "result": "FAILED",
+        "passed": 1,
+        "failed": 1,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      },
+      {
+        "result": "ok",
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "normalMapDebugCorrected": [
+      {
+        "result": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ],
+    "normalMapReleaseCorrected": [
+      {
+        "result": "ok",
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filteredOut": 0
+      }
+    ]
+  },
+  "normalConventionScreenshot": {
+    "debug": {
+      "source": "52dec3a315ed3af7ec88451ba39e5e8233c3a268",
+      "pngSha256": "e3c586b5b665e8c1b9bf3333650b27fb2db7e64f6e1ca2c352c05c96ac394a6a"
+    },
+    "release": {
+      "source": "52dec3a315ed3af7ec88451ba39e5e8233c3a268",
+      "pngSha256": "2ffea1d2cdb40b04ffc93f7585796d8019403e8ce0bdf2225b552f8df0e54da0"
+    }
+  },
+  "debugTestExecutablesAtFinalSource": {
+    "commit": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+    "sha256": {
+      "materialcraft_engine-430738051b5b9d88.exe": "f14e650a1cdbf3cf9dd39d61ab741f35ec1c1d3f4bbea3007c84e1fb3000a67e",
+      "materialcraft_eval-2636244c63d34693.exe": "03362ca978115fc7f745c96b45f1e0385fdc3c3c231f7c1316f6c2b2ac63f578",
+      "materialcraft_render-b07f17781abdc7c5.exe": "90b65b17c8866b6c020801a267ac79ce6d4a127bbd0bb30dd89f6588bcbb0a3e",
+      "materialcraft_ui_egui-33921386e299ebed.exe": "251327412ee2a4491026dc9e9284613c684881aa2865984eb8d3e93d001998ab"
+    }
+  },
+  "offscreenSuite": {
+    "original": {
+      "failed": [
+        "annotations_and_function_graph_creation",
+        "embedded_function_toolbar_and_panels_share_the_active_target",
+        "embedded_graphs::fresh_embedded_graphs_open_only_after_explicit_editing",
+        "empty_startup_can_create_a_template",
+        "explorer::explorer_can_close_the_last_package_and_all_packages",
+        "explorer::explorer_folder_properties_and_saved_package_names",
+        "explorer::explorer_resources_drag_into_the_graph",
+        "explorer_disclosure_tracks_input_and_output_entries",
+        "explorer_drags_a_linked_graph_between_open_packages",
+        "explorer_inputs_and_graph_drop_share_labels_and_material_assignment",
+        "explorer_open_targets_the_clicked_graph",
+        "function_cards_and_dot_share_the_regular_graph_style",
+        "function_library::bottom_library_drags_functions_into_function_and_processor_canvases",
+        "function_output_highlight_follows_context_menu_and_undo",
+        "function_variables::get_properties_offer_typed_choices_and_accept_custom_names",
+        "graph_context_menu_has_flat_node_list",
+        "graph_items::graph_properties_can_change_seed_inheritance",
+        "graph_items::navigation_pin_library_drop_and_properties_in_every_canvas",
+        "incomplete_functions_warn_in_standalone_and_processor_canvases",
+        "library::library_tree_shows_every_category_and_adds_what_the_graph_takes",
+        "material_assignment_previews_outputs_and_survives_function_editing",
+        "output_menu_and_package_warnings_follow_parameter_types",
+        "parameter_functions::exposing_a_specific_parameter_waits_for_confirmation",
+        "parameter_functions::parameter_functions_create_edit_reset_and_return_to_the_owner",
+        "pattern_links_share_the_pair_context_menu",
+        "selected_function_links_expose_swap_in_the_context_menu",
+        "shared_toolbar_targets_each_graph_and_preserves_undo"
+      ],
+      "passed": [
+        "explorer::explorer_resources_folder_is_hidden_until_an_asset_is_imported",
+        "explorer::explorer_selection_does_not_open_documents_or_graphs",
+        "function_instances::function_instances_drop_into_compatible_canvases_and_return_from_their_source",
+        "function_library::bundled_even_count_opens_as_an_editable_arithmetic_tree",
+        "function_library::samplers_drag_into_both_processor_canvases",
+        "graph_items::toolbar_can_select_small_rectangular_parents",
+        "library_cache_preferences",
+        "menus_and_preferences::the_menus_and_their_windows",
+        "named_outputs_select_without_loading_and_open_on_double_click",
+        "perf",
+        "snapshots"
+      ]
+    },
+    "published": {
+      "failed": [
+        "annotations_and_function_graph_creation",
+        "embedded_graphs::fresh_embedded_graphs_open_only_after_explicit_editing",
+        "empty_startup_can_create_a_template",
+        "explorer::explorer_can_close_the_last_package_and_all_packages",
+        "explorer::explorer_folder_properties_and_saved_package_names",
+        "explorer::explorer_resources_drag_into_the_graph",
+        "explorer_disclosure_tracks_input_and_output_entries",
+        "explorer_inputs_and_graph_drop_share_labels_and_material_assignment",
+        "explorer_open_targets_the_clicked_graph",
+        "function_cards_and_dot_share_the_regular_graph_style",
+        "function_library::bottom_library_drags_functions_into_function_and_processor_canvases",
+        "function_variables::get_properties_offer_typed_choices_and_accept_custom_names",
+        "graph_context_menu_has_flat_node_list",
+        "graph_items::graph_properties_can_change_seed_inheritance",
+        "graph_items::navigation_pin_library_drop_and_properties_in_every_canvas",
+        "graph_items::toolbar_can_select_small_rectangular_parents",
+        "incomplete_functions_warn_in_standalone_and_processor_canvases",
+        "library::library_tree_shows_every_category_and_adds_what_the_graph_takes",
+        "output_menu_and_package_warnings_follow_parameter_types",
+        "parameter_functions::exposing_a_specific_parameter_waits_for_confirmation",
+        "parameter_functions::parameter_functions_create_edit_reset_and_return_to_the_owner"
+      ],
+      "passed": [
+        "cook_resource_preferences",
+        "embedded_function_toolbar_and_panels_share_the_active_target",
+        "explorer::explorer_resources_folder_is_hidden_until_an_asset_is_imported",
+        "explorer::explorer_selection_does_not_open_documents_or_graphs",
+        "explorer_drags_a_linked_graph_between_open_packages",
+        "function_instances::function_instances_drop_into_compatible_canvases_and_return_from_their_source",
+        "function_library::bundled_even_count_opens_as_an_editable_arithmetic_tree",
+        "function_library::samplers_drag_into_both_processor_canvases",
+        "function_output_highlight_follows_context_menu_and_undo",
+        "library_cache_preferences",
+        "linked_preview::linked_preview_delivers_edited_pixels_and_reuses_the_idle_display",
+        "material_assignment_previews_outputs_and_survives_function_editing",
+        "menus_and_preferences::the_menus_and_their_windows",
+        "named_outputs_select_without_loading_and_open_on_double_click",
+        "pattern_links_share_the_pair_context_menu",
+        "perf",
+        "selected_function_links_expose_swap_in_the_context_menu",
+        "shared_toolbar_targets_each_graph_and_preserves_undo",
+        "snapshots"
+      ]
+    },
+    "instrumented": {
+      "failed": [
+        "annotations_and_function_graph_creation",
+        "embedded_graphs::fresh_embedded_graphs_open_only_after_explicit_editing",
+        "empty_startup_can_create_a_template",
+        "explorer::explorer_can_close_the_last_package_and_all_packages",
+        "explorer::explorer_folder_properties_and_saved_package_names",
+        "explorer_disclosure_tracks_input_and_output_entries",
+        "explorer_inputs_and_graph_drop_share_labels_and_material_assignment",
+        "explorer_open_targets_the_clicked_graph",
+        "function_cards_and_dot_share_the_regular_graph_style",
+        "function_library::bottom_library_drags_functions_into_function_and_processor_canvases",
+        "function_variables::get_properties_offer_typed_choices_and_accept_custom_names",
+        "graph_context_menu_has_flat_node_list",
+        "graph_items::graph_properties_can_change_seed_inheritance",
+        "graph_items::navigation_pin_library_drop_and_properties_in_every_canvas",
+        "graph_items::toolbar_can_select_small_rectangular_parents",
+        "incomplete_functions_warn_in_standalone_and_processor_canvases",
+        "library::library_tree_shows_every_category_and_adds_what_the_graph_takes",
+        "material_assignment_previews_outputs_and_survives_function_editing",
+        "output_menu_and_package_warnings_follow_parameter_types",
+        "parameter_functions::exposing_a_specific_parameter_waits_for_confirmation",
+        "parameter_functions::parameter_functions_create_edit_reset_and_return_to_the_owner"
+      ],
+      "passed": [
+        "cook_resource_preferences",
+        "embedded_function_toolbar_and_panels_share_the_active_target",
+        "explorer::explorer_resources_drag_into_the_graph",
+        "explorer::explorer_resources_folder_is_hidden_until_an_asset_is_imported",
+        "explorer::explorer_selection_does_not_open_documents_or_graphs",
+        "explorer_drags_a_linked_graph_between_open_packages",
+        "function_instances::function_instances_drop_into_compatible_canvases_and_return_from_their_source",
+        "function_library::bundled_even_count_opens_as_an_editable_arithmetic_tree",
+        "function_library::samplers_drag_into_both_processor_canvases",
+        "function_output_highlight_follows_context_menu_and_undo",
+        "library_cache_preferences",
+        "linked_preview::linked_preview_delivers_edited_pixels_and_reuses_the_idle_display",
+        "menus_and_preferences::the_menus_and_their_windows",
+        "named_outputs_select_without_loading_and_open_on_double_click",
+        "pattern_links_share_the_pair_context_menu",
+        "perf",
+        "selected_function_links_expose_swap_in_the_context_menu",
+        "shared_toolbar_targets_each_graph_and_preserves_undo",
+        "snapshots"
+      ]
+    },
+    "beforePortReuse": {
+      "failed": [
+        "annotations_and_function_graph_creation",
+        "embedded_graphs::fresh_embedded_graphs_open_only_after_explicit_editing",
+        "empty_startup_can_create_a_template",
+        "explorer::explorer_can_close_the_last_package_and_all_packages",
+        "explorer::explorer_folder_properties_and_saved_package_names",
+        "explorer_disclosure_tracks_input_and_output_entries",
+        "explorer_inputs_and_graph_drop_share_labels_and_material_assignment",
+        "explorer_open_targets_the_clicked_graph",
+        "function_cards_and_dot_share_the_regular_graph_style",
+        "function_library::bottom_library_drags_functions_into_function_and_processor_canvases",
+        "function_variables::get_properties_offer_typed_choices_and_accept_custom_names",
+        "graph_context_menu_has_flat_node_list",
+        "graph_items::graph_properties_can_change_seed_inheritance",
+        "graph_items::navigation_pin_library_drop_and_properties_in_every_canvas",
+        "incomplete_functions_warn_in_standalone_and_processor_canvases",
+        "library::library_tree_shows_every_category_and_adds_what_the_graph_takes",
+        "output_menu_and_package_warnings_follow_parameter_types",
+        "parameter_functions::exposing_a_specific_parameter_waits_for_confirmation",
+        "parameter_functions::parameter_functions_create_edit_reset_and_return_to_the_owner",
+        "studio_lighting_reaches_the_displayed_cube"
+      ],
+      "passed": [
+        "cook_resource_preferences",
+        "embedded_function_toolbar_and_panels_share_the_active_target",
+        "explorer::explorer_resources_drag_into_the_graph",
+        "explorer::explorer_resources_folder_is_hidden_until_an_asset_is_imported",
+        "explorer::explorer_selection_does_not_open_documents_or_graphs",
+        "explorer_drags_a_linked_graph_between_open_packages",
+        "function_instances::function_instances_drop_into_compatible_canvases_and_return_from_their_source",
+        "function_library::bundled_even_count_opens_as_an_editable_arithmetic_tree",
+        "function_library::samplers_drag_into_both_processor_canvases",
+        "function_output_highlight_follows_context_menu_and_undo",
+        "graph_items::toolbar_can_select_small_rectangular_parents",
+        "library_cache_preferences",
+        "linked_preview::linked_preview_delivers_edited_pixels_and_reuses_the_idle_display",
+        "material_assignment_previews_outputs_and_survives_function_editing",
+        "menus_and_preferences::the_menus_and_their_windows",
+        "named_outputs_select_without_loading_and_open_on_double_click",
+        "pattern_links_share_the_pair_context_menu",
+        "perf",
+        "selected_function_links_expose_swap_in_the_context_menu",
+        "shared_toolbar_targets_each_graph_and_preserves_undo",
+        "snapshots"
+      ]
+    },
+    "final": {
+      "failed": [
+        "annotations_and_function_graph_creation",
+        "embedded_graphs::fresh_embedded_graphs_open_only_after_explicit_editing",
+        "empty_startup_can_create_a_template",
+        "explorer::explorer_can_close_the_last_package_and_all_packages",
+        "explorer::explorer_folder_properties_and_saved_package_names",
+        "explorer::explorer_resources_drag_into_the_graph",
+        "explorer_disclosure_tracks_input_and_output_entries",
+        "explorer_inputs_and_graph_drop_share_labels_and_material_assignment",
+        "explorer_open_targets_the_clicked_graph",
+        "function_cards_and_dot_share_the_regular_graph_style",
+        "function_library::bottom_library_drags_functions_into_function_and_processor_canvases",
+        "function_variables::get_properties_offer_typed_choices_and_accept_custom_names",
+        "graph_context_menu_has_flat_node_list",
+        "graph_items::graph_properties_can_change_seed_inheritance",
+        "graph_items::navigation_pin_library_drop_and_properties_in_every_canvas",
+        "incomplete_functions_warn_in_standalone_and_processor_canvases",
+        "library::library_tree_shows_every_category_and_adds_what_the_graph_takes",
+        "output_menu_and_package_warnings_follow_parameter_types",
+        "parameter_functions::exposing_a_specific_parameter_waits_for_confirmation",
+        "parameter_functions::parameter_functions_create_edit_reset_and_return_to_the_owner"
+      ],
+      "passed": [
+        "cook_resource_preferences",
+        "embedded_function_toolbar_and_panels_share_the_active_target",
+        "explorer::explorer_resources_folder_is_hidden_until_an_asset_is_imported",
+        "explorer::explorer_selection_does_not_open_documents_or_graphs",
+        "explorer_drags_a_linked_graph_between_open_packages",
+        "function_instances::function_instances_drop_into_compatible_canvases_and_return_from_their_source",
+        "function_library::bundled_even_count_opens_as_an_editable_arithmetic_tree",
+        "function_library::samplers_drag_into_both_processor_canvases",
+        "function_output_highlight_follows_context_menu_and_undo",
+        "graph_items::toolbar_can_select_small_rectangular_parents",
+        "library_cache_preferences",
+        "linked_preview::linked_preview_delivers_edited_pixels_and_reuses_the_idle_display",
+        "material_assignment_previews_outputs_and_survives_function_editing",
+        "menus_and_preferences::the_menus_and_their_windows",
+        "named_outputs_select_without_loading_and_open_on_double_click",
+        "pattern_links_share_the_pair_context_menu",
+        "perf",
+        "selected_function_links_expose_swap_in_the_context_menu",
+        "shared_toolbar_targets_each_graph_and_preserves_undo",
+        "snapshots",
+        "studio_lighting_reaches_the_displayed_cube"
+      ]
+    }
+  },
+  "followupWindows": {
+    "observerCode": "a784765659ac733f0315440e0a233f139c744973",
+    "cpuBuilds": {
+      "original": {
+        "commit": "66d9cd293a48d1f2e02976df55de6033f8507298",
+        "cliSha256": "bade65f7a390bea406b32ca827436791e594e556216ed362cab5acfbaac07001",
+        "peakWorkingSetKiB": 7063660,
+        "matchedPng16Files": 18,
+        "cooks": [
+          {
+            "ms": 78438.921875,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 237519.46875,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 236911.421875,
+            "cacheHits": 2,
+            "nodes": 144
+          }
+        ]
+      },
+      "release": {
+        "commit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "cliSha256": "14a7a2e577a0d754df750979ac1a707ab22570c015ca5c28e1450efda42c53e3",
+        "peakWorkingSetKiB": 4996664,
+        "matchedPng16Files": 18,
+        "cooks": [
+          {
+            "ms": 18909.8671875,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 54902.1484375,
+            "cacheHits": 2,
+            "nodes": 144
+          },
+          {
+            "ms": 16.581899642944336,
+            "cacheHits": 144,
+            "nodes": 144
+          }
+        ]
+      },
+      "candidate": {
+        "commit": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+        "cliSha256": "2d6b479842a4413be6e0123d29a3868aaeccb777f14e6d8c4e77715e5761240d",
+        "peakWorkingSetKiB": 5007372,
+        "matchedPng16Files": 18,
+        "cooks": [
+          {
+            "ms": 16162.6015625,
+            "cacheHits": 2,
+            "nodes": 144,
+            "gpuDispatches": 0
+          },
+          {
+            "ms": 49116.2265625,
+            "cacheHits": 2,
+            "nodes": 144,
+            "gpuDispatches": 0
+          },
+          {
+            "ms": 15.746199607849121,
+            "cacheHits": 144,
+            "nodes": 144,
+            "gpuDispatches": 0
+          }
+        ]
+      }
+    },
+    "editor": {
+      "published-up": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 44629.7072,
+        "firstFrameMs": 3947.9613000000004,
+        "frames": 308,
+        "from": 1024,
+        "fullMs": 53478.3528,
+        "medianFrameMs": 172.2219,
+        "newDetailMs": 44629.7072,
+        "p95FrameMs": 253.4927,
+        "resizedMs": 406.4584,
+        "to": 2048
+      },
+      "published-down": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 18335.9286,
+        "firstFrameMs": 2889.7196000000004,
+        "frames": 121,
+        "from": 2048,
+        "fullMs": 20259.2742,
+        "medianFrameMs": 163.0577,
+        "newDetailMs": 18335.9286,
+        "p95FrameMs": 237.4451,
+        "resizedMs": 410.5007,
+        "to": 1024
+      },
+      "published-4k": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 203423.9829,
+        "firstFrameMs": 2936.9937999999997,
+        "frames": 1504,
+        "from": 2,
+        "fullMs": 244444.35340000002,
+        "medianFrameMs": 157.791,
+        "newDetailMs": 9152.01,
+        "p95FrameMs": 248.1463,
+        "resizedMs": 458.364,
+        "to": 4096
+      },
+      "revised-up": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 157,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 8,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 317718528,
+          "readbackBytes": 284164096,
+          "reusedInputBytes": 50331648,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 47382.9323,
+        "firstFrameMs": 2957.7214,
+        "frames": 320,
+        "from": 1024,
+        "fullMs": 55620.3043,
+        "medianFrameMs": 179.41570000000002,
+        "newDetailMs": 47382.9323,
+        "p95FrameMs": 225.8794,
+        "resizedMs": 436.9538,
+        "to": 2048
+      },
+      "revised-down": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 117,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 74448896,
+          "readbackBytes": 66060288,
+          "reusedInputBytes": 12582912,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 19270.4649,
+        "firstFrameMs": 2939.7789,
+        "frames": 121,
+        "from": 2048,
+        "fullMs": 21229.196000000004,
+        "medianFrameMs": 176.862,
+        "newDetailMs": 19270.4649,
+        "p95FrameMs": 233.0866,
+        "resizedMs": 369.8939,
+        "to": 1024
+      },
+      "revised-4k": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 187,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 9,
+            "directional_blur": 10,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 1405091840,
+          "readbackBytes": 1270874112,
+          "reusedInputBytes": 201326592,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 208416.6837,
+        "firstFrameMs": 3089.1000000000004,
+        "frames": 1536,
+        "from": 2,
+        "fullMs": 252565.5385,
+        "medianFrameMs": 157.7241,
+        "newDetailMs": 8959.6935,
+        "p95FrameMs": 271.835,
+        "resizedMs": 441.4663,
+        "to": 4096
+      }
+    },
+    "editorReverse": {
+      "published-down": {
+        "sha256": "12edb4341ad0d5c1ca42956b5c0da8e0a126953c768e853d502258969a49bc8e",
+        "applicationCommit": "0be0e93a1231d2e8a412cfda78495c79d3c7078f",
+        "errors": [],
+        "exactMs": 19620.6668,
+        "firstFrameMs": 3211.6650999999997,
+        "frames": 98,
+        "from": 2048,
+        "fullMs": 21743.8724,
+        "medianFrameMs": 204.7239,
+        "newDetailMs": 19620.6668,
+        "p95FrameMs": 273.5948,
+        "resizedMs": 351.29290000000003,
+        "to": 1024
+      },
+      "revised-down": {
+        "sha256": "4cb444a771c2fcc118649f31b034a7c3cd883a57a542b0ab125faae4f2c301d7",
+        "applicationCommit": "ad2aae1df6750847f98bb82fab90840ac0606d4c",
+        "counters": {
+          "gpuDispatches": 117,
+          "gpuOperations": {
+            "blend": 16,
+            "blur": 7,
+            "directional_blur": 6,
+            "directional_warp": 17
+          },
+          "inputUploadBytes": 74448896,
+          "readbackBytes": 66060288,
+          "reusedInputBytes": 12582912,
+          "topLevelCacheHits": 2,
+          "topLevelEvaluations": 142
+        },
+        "errors": [],
+        "exactMs": 18401.034,
+        "firstFrameMs": 3080.3367000000003,
+        "frames": 140,
+        "from": 2048,
+        "fullMs": 20173.1719,
+        "medianFrameMs": 130.52079999999998,
+        "newDetailMs": 18401.034,
+        "p95FrameMs": 253.07190000000003,
+        "resizedMs": 372.92199999999997,
+        "to": 1024
+      }
+    },
+    "sidecars": {
+      "debug": {
+        "stages": [
+          "cold",
+          "unchanged",
+          "layout",
+          "sharedPng",
+          "independentPng",
+          "restart"
+        ],
+        "renders": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "queuedThumbnailJobs": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "eguiImageDeltas": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "newPersistentFiles": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "restartComparedWithFresh": 3,
+        "simulatedVisibilityThenDocumentSwitchAndReload": {
+          "renders": 1,
+          "tileUploads": 1,
+          "readyOnSwitch": true,
+          "readyOnReload": true
+        }
+      },
+      "release": {
+        "stages": [
+          "cold",
+          "unchanged",
+          "layout",
+          "sharedPng",
+          "independentPng",
+          "restart"
+        ],
+        "renders": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "queuedThumbnailJobs": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "eguiImageDeltas": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          3
+        ],
+        "newPersistentFiles": [
+          3,
+          0,
+          0,
+          2,
+          1,
+          0
+        ],
+        "restartComparedWithFresh": 3,
+        "simulatedVisibilityThenDocumentSwitchAndReload": {
+          "renders": 1,
+          "tileUploads": 1,
+          "readyOnSwitch": true,
+          "readyOnReload": true
+        }
+      }
+    },
+    "bitmapDecoder": {
+      "debug": {
+        "width": 2048,
+        "height": 2048,
+        "channels": 1,
+        "depth": 16,
+        "samples": [
+          {
+            "encodedBytes": 931153,
+            "coldUs": 59967,
+            "warmNs": 31600
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 59943,
+            "warmNs": 36800
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 61358,
+            "warmNs": 2600
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 58740,
+            "warmNs": 24400
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 59376,
+            "warmNs": 16100
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 49854,
+            "warmNs": 14000
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 58555,
+            "warmNs": 24500
+          }
+        ],
+        "allU16SamplesMatched": true,
+        "warmReusedAllocation": true
+      },
+      "release": {
+        "width": 2048,
+        "height": 2048,
+        "channels": 1,
+        "depth": 16,
+        "samples": [
+          {
+            "encodedBytes": 931153,
+            "coldUs": 89591,
+            "warmNs": 8700
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 89841,
+            "warmNs": 8500
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 50646,
+            "warmNs": 1000
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 51177,
+            "warmNs": 3700
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 50766,
+            "warmNs": 5700
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 88259,
+            "warmNs": 1000
+          },
+          {
+            "encodedBytes": 931153,
+            "coldUs": 50828,
+            "warmNs": 10300
+          }
+        ],
+        "allU16SamplesMatched": true,
+        "warmReusedAllocation": true
+      }
+    },
+    "cancelledFilters": {
+      "dx12": {
+        "backend": "dx12",
+        "adapter": "Dx12 / NVIDIA GeForce GTX 1080",
+        "cancelledSubmissions": 8,
+        "retryMatched": true,
+        "stages": {
+          "before-open": {
+            "processKiB": {
+              "workingSet": 12516,
+              "peakWorkingSet": 12516,
+              "private": 6444
+            },
+            "gpuKiB": {
+              "dedicated": null,
+              "shared": null
+            }
+          },
+          "warm": {
+            "processKiB": {
+              "workingSet": 225864,
+              "peakWorkingSet": 225864,
+              "private": 416736
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "submitted": {
+            "processKiB": {
+              "workingSet": 226176,
+              "peakWorkingSet": 226176,
+              "private": 417168
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "drained-one": {
+            "processKiB": {
+              "workingSet": 226176,
+              "peakWorkingSet": 226176,
+              "private": 417168
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "drained-eight": {
+            "processKiB": {
+              "workingSet": 226420,
+              "peakWorkingSet": 226420,
+              "private": 415952
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "recovered": {
+            "processKiB": {
+              "workingSet": 230520,
+              "peakWorkingSet": 230520,
+              "private": 420060
+            },
+            "gpuKiB": {
+              "dedicated": 179456,
+              "shared": 157232
+            }
+          },
+          "closed": {
+            "processKiB": {
+              "workingSet": 200792,
+              "peakWorkingSet": 230540,
+              "private": 370360
+            },
+            "gpuKiB": {
+              "dedicated": 0,
+              "shared": 0
+            }
+          }
+        }
+      },
+      "vulkan": {
+        "backend": "vulkan",
+        "adapter": "Vulkan / NVIDIA GeForce GTX 1080",
+        "cancelledSubmissions": 8,
+        "retryMatched": true,
+        "stages": {
+          "before-open": {
+            "processKiB": {
+              "workingSet": 12512,
+              "peakWorkingSet": 12512,
+              "private": 6448
+            },
+            "gpuKiB": {
+              "dedicated": null,
+              "shared": null
+            }
+          },
+          "warm": {
+            "processKiB": {
+              "workingSet": 132404,
+              "peakWorkingSet": 132404,
+              "private": 345372
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "submitted": {
+            "processKiB": {
+              "workingSet": 132656,
+              "peakWorkingSet": 132656,
+              "private": 345708
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "drained-one": {
+            "processKiB": {
+              "workingSet": 132668,
+              "peakWorkingSet": 132668,
+              "private": 345720
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "drained-eight": {
+            "processKiB": {
+              "workingSet": 132692,
+              "peakWorkingSet": 132692,
+              "private": 345728
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "recovered": {
+            "processKiB": {
+              "workingSet": 136800,
+              "peakWorkingSet": 136800,
+              "private": 349848
+            },
+            "gpuKiB": {
+              "dedicated": 204820,
+              "shared": 79148
+            }
+          },
+          "closed": {
+            "processKiB": {
+              "workingSet": 131944,
+              "peakWorkingSet": 136864,
+              "private": 345444
+            },
+            "gpuKiB": {
+              "dedicated": 1092,
+              "shared": 7184
+            }
+          }
+        }
+      }
+    },
+    "testExecutables": {
+      "debug": {
+        "materialcraft_engine": "3f20d44d2983c7935315f7a45fce7205e6f3413a50a4d06947fac083a6ce6c3e",
+        "materialcraft_render": "a90e51dff4e56a4c882a0be530a5740ce4fc0a31bad36aa9188fc8c4496f91df",
+        "materialcraft_ui_egui": "5587d2ed23fb8b7e30eff4113ff118153ebfc940acfb58a8fd3f03c97dd0eff5"
+      },
+      "release": {
+        "materialcraft_engine": "a6b4d4d28292695c8573028cf93ef930e0ea24649dc319e16689a38f0fa77c5c",
+        "materialcraft_render": "d8a45a285636e051f79a052d3cc9fe319c4637f0f2fede1be234d1f28946226d",
+        "materialcraft_ui_egui": "828c91421b6c8bd918a4d92b415c86cfd74090f297de090c0752356930aeadaa"
+      }
+    },
+    "physicalComputeChecks": {
+      "debug-dx12": {
+        "passed": 7,
+        "failed": 0
+      },
+      "debug-vulkan": {
+        "passed": 7,
+        "failed": 0
+      },
+      "release-dx12": {
+        "passed": 7,
+        "failed": 0
+      },
+      "release-vulkan": {
+        "passed": 7,
+        "failed": 0
+      }
+    },
+    "nativeLibraryWheel": {
+      "debug": {
+        "observerSource": "a784765659ac733f0315440e0a233f139c744973",
+        "snapshotExeSha256": "51f428d56a41554152d417bf18c56b4540475948785674125fb88e4ec5b73af6",
+        "initialAndWarmupUploads": 4,
+        "warmWheelUploads": 0,
+        "unchangedReloadUploads": 0,
+        "documentSwitchUploads": 0,
+        "originalTextureAndAtlasRectRetained": true
+      },
+      "release": {
+        "observerSource": "a784765659ac733f0315440e0a233f139c744973",
+        "snapshotExeSha256": "7b9b8eb107bdc48a5cf2bb8fbe7add9855062a6ac79330734d35cde0f68e7f4e",
+        "initialAndWarmupUploads": 4,
+        "warmWheelUploads": 0,
+        "unchangedReloadUploads": 0,
+        "documentSwitchUploads": 0,
+        "originalTextureAndAtlasRectRetained": true
+      }
+    },
+    "conditions": {
+      "adapter": "NVIDIA GeForce GTX 1080",
+      "rayonWorkers": 8,
+      "powerPlan": "Balanced",
+      "editorRouting": "automatic Vulkan",
+      "editorOrder": [
+        "published-up",
+        "revised-up",
+        "revised-4k",
+        "published-4k",
+        "published-down",
+        "revised-down"
+      ],
+      "cpuBuildOrder": [
+        "original",
+        "release",
+        "candidate"
+      ],
+      "otherNativeBuildsDuringBricks": false,
+      "osFileCache": "uncontrolled",
+      "editorLibraryThumbnailPersistence": false,
+      "sidecarSource": "temporary SBS with a real shared PNG sidecar, an independent PNG and a local graph instance",
+      "editorReverseOrder": [
+        "revised-down",
+        "published-down"
+      ],
+      "editorReverseScope": "Both downsize samples completed before the operator redirected work to the application-wide review."
+    },
+    "lockedManifestWithSidecars": {
+      "original": [
+        {
+          "caller": "editor",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        },
+        {
+          "caller": "rooted",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        }
+      ],
+      "release": [
+        {
+          "caller": "editor",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        },
+        {
+          "caller": "rooted",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        }
+      ],
+      "candidate": [
+        {
+          "caller": "editor",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        },
+        {
+          "caller": "rooted",
+          "windowsError": 5,
+          "oldManifestAndAssetPreserved": true,
+          "reusableNewSidecarsAfterFailure": 1,
+          "exactReopenedBitmaps": 2,
+          "reopenedPngSha256": [
+            "530601f16a55bde6ba434805ffdde06bf9dcfbdb16bda9689932571f62e0afbe",
+            "5bdd1eeeb06180300f20809136abd66caa6a6150ced9ddc7190a45d7f2d037e3"
+          ]
+        }
+      ]
+    }
+  },
+  "crossApplicationWorkflows": {
+    "samplesPerWarmEditorOrAccessPhase": 31,
+    "warmupBatches": 4,
+    "appSizePoints": [
+      1280,
+      800
+    ],
+    "catalogEntries": 869,
+    "stockSampleNodes": 8,
+    "recentFiles": 12,
+    "materialPreviewNodes": 336,
+    "materialChannels": 8,
+    "editorAndExportDuringNativeCompilation": false,
+    "sharedInspectionDuringNativeCompilation": true,
+    "host": [
+      "start 2026-12-10T13:39:23.6188443-05:00 cores 8 logical 16 freeKiB 27547800",
+      "end 2026-12-10T13:39:41.8186717-05:00"
+    ],
+    "editor": {
+      "before": {
+        "source": "be408589b0b8f8b3d19ca5306135d751c6ac63a3",
+        "executableSha256": "442c81d1c8553aa9d07e03d36f2e74de5a89f428211b054c5297a207875e0737",
+        "phases": {
+          "editor-step-12-recent": {
+            "medianUs": 162.2,
+            "p95Us": 173.688
+          },
+          "library-all-panel": {
+            "medianUs": 21587.5,
+            "p95Us": 35296.9
+          },
+          "library-search-panel": {
+            "medianUs": 5915.0,
+            "p95Us": 9366.3
+          },
+          "atomic-2d-panel": {
+            "medianUs": 7230.8,
+            "p95Us": 12244.0
+          },
+          "atomic-editor-frame": {
+            "medianUs": 66413.5,
+            "p95Us": 88859.0
+          },
+          "material-preview-key": {
+            "medianUs": 50.288,
+            "p95Us": 66.231
+          },
+          "material-preview-maps": {
+            "medianUs": 51.078,
+            "p95Us": 90.253
+          }
+        }
+      },
+      "after": {
+        "source": "929a9816777730783b07a48feded3f3b84bc5051",
+        "executableSha256": "84cb7e29e17146d4f563f8bd7ebd2d7f5260a77445e5629ee3d93321a5b276a2",
+        "phases": {
+          "editor-step-12-recent": {
+            "medianUs": 2.863,
+            "p95Us": 5.562
+          },
+          "library-all-panel": {
+            "medianUs": 18362.1,
+            "p95Us": 24957.1
+          },
+          "library-search-panel": {
+            "medianUs": 3934.1,
+            "p95Us": 4714.2
+          },
+          "atomic-2d-panel": {
+            "medianUs": 6967.7,
+            "p95Us": 8691.2
+          },
+          "atomic-editor-frame": {
+            "medianUs": 48676.8,
+            "p95Us": 64413.6
+          },
+          "material-preview-key": {
+            "medianUs": 1.041,
+            "p95Us": 1.588
+          },
+          "material-preview-maps": {
+            "medianUs": 0.434,
+            "p95Us": 0.881
+          }
+        }
+      }
+    },
+    "accessibility": {
+      "before": {
+        "source": "2fd088783c2ff7cceef80b9e5ae15361edfeac5b",
+        "executableSha256": "eb517b374eaeb0978a6043786bb32e551fd44c6970c6f098a0a7e519741cdbda",
+        "phases": {
+          "snapshot": {
+            "medianUs": 18669.4,
+            "p95Us": 27802.4,
+            "nodes": 20807,
+            "inspectedNames": 64
+          },
+          "names": {
+            "medianUs": 2331.9,
+            "p95Us": 4271.1,
+            "nodes": 20807,
+            "inspectedNames": 64
+          }
+        }
+      },
+      "after": {
+        "source": "35a832ca23f0b954ebf14c5ec97bef1b26c118b0",
+        "executableSha256": "297c98d5688ca8eff6b285110886cf2f8bde0e146004f203d16bd9b8ebade318",
+        "phases": {
+          "snapshot": {
+            "medianUs": 0.2,
+            "p95Us": 0.3,
+            "nodes": 20807,
+            "inspectedNames": 64
+          },
+          "names": {
+            "medianUs": 3.7,
+            "p95Us": 15.2,
+            "nodes": 20807,
+            "inspectedNames": 64
+          }
+        }
+      }
+    },
+    "precisionExports": {
+      "before": {
+        "png": {
+          "exportMs": 576.185,
+          "before": {
+            "workingSet": 279696,
+            "peakWorkingSet": 279696,
+            "private": 276424
+          },
+          "after": {
+            "workingSet": 279164,
+            "peakWorkingSet": 362180,
+            "private": 281276
+          },
+          "sha256": {
+            "Channels_data.png": "cb59be207bc53576f9b3cf52f2570cf85a44777be20423a656b09c6eaf371e37",
+            "Channels_paint.png": "b7c584adb0032e285cafb35dadcc2ae54bf0ce49890379664e7cadd4a204aae1"
+          }
+        },
+        "hdr": {
+          "exportMs": 1168.345,
+          "before": {
+            "workingSet": 278364,
+            "peakWorkingSet": 278364,
+            "private": 275592
+          },
+          "after": {
+            "workingSet": 279360,
+            "peakWorkingSet": 377636,
+            "private": 276248
+          },
+          "sha256": {
+            "Channels_data.hdr": "4f41ba57d1dc8d748bdfaec10a2fa12c659aed25ba62e0a4c26e1e4d426eb97c",
+            "Channels_paint.hdr": "e9bdce138fbfeaa0ab66e75d6afce9974ae674f7bc9aead8732f23f686e02b40"
+          }
+        },
+        "exr": {
+          "exportMs": 755.754,
+          "before": {
+            "workingSet": 279008,
+            "peakWorkingSet": 279008,
+            "private": 275820
+          },
+          "after": {
+            "workingSet": 283096,
+            "peakWorkingSet": 395696,
+            "private": 283612
+          },
+          "sha256": {
+            "Channels_data.exr": "3f95e2dc86a6caaaa2b4b06add067ba917cb59426961878bd429fbf8a7c22124",
+            "Channels_paint.exr": "a81d45b8d4974ac520e0881a83840d34d7b2f68345bab3d5a74cbede88ef5ef3"
+          }
+        }
+      },
+      "after": {
+        "png": {
+          "exportMs": 552.41,
+          "before": {
+            "workingSet": 292736,
+            "peakWorkingSet": 292736,
+            "private": 276244
+          },
+          "after": {
+            "workingSet": 300616,
+            "peakWorkingSet": 374264,
+            "private": 284536
+          },
+          "sha256": {
+            "Channels_data.png": "cb59be207bc53576f9b3cf52f2570cf85a44777be20423a656b09c6eaf371e37",
+            "Channels_paint.png": "b7c584adb0032e285cafb35dadcc2ae54bf0ce49890379664e7cadd4a204aae1"
+          }
+        },
+        "hdr": {
+          "exportMs": 1120.848,
+          "before": {
+            "workingSet": 278716,
+            "peakWorkingSet": 278716,
+            "private": 275540
+          },
+          "after": {
+            "workingSet": 279656,
+            "peakWorkingSet": 328776,
+            "private": 276156
+          },
+          "sha256": {
+            "Channels_data.hdr": "4f41ba57d1dc8d748bdfaec10a2fa12c659aed25ba62e0a4c26e1e4d426eb97c",
+            "Channels_paint.hdr": "e9bdce138fbfeaa0ab66e75d6afce9974ae674f7bc9aead8732f23f686e02b40"
+          }
+        },
+        "exr": {
+          "exportMs": 570.886,
+          "before": {
+            "workingSet": 278684,
+            "peakWorkingSet": 278684,
+            "private": 275396
+          },
+          "after": {
+            "workingSet": 280004,
+            "peakWorkingSet": 393848,
+            "private": 276556
+          },
+          "sha256": {
+            "Channels_data.exr": "3f95e2dc86a6caaaa2b4b06add067ba917cb59426961878bd429fbf8a7c22124",
+            "Channels_paint.exr": "a81d45b8d4974ac520e0881a83840d34d7b2f68345bab3d5a74cbede88ef5ef3"
+          }
+        }
+      }
+    },
+    "exportPrograms": {
+      "before": "2d6b479842a4413be6e0123d29a3868aaeccb777f14e6d8c4e77715e5761240d",
+      "after": "a329e33f058a2af62c75957a73275ef4a13ba93df8649d38fe13c29f09bb3617"
+    },
+    "beforeExportSource": "ce85ccf123a16e0b6962c6c184fba9dd64a37612",
+    "afterExportSource": "929a9816777730783b07a48feded3f3b84bc5051",
+    "independentMergedLibrary": "b8c299587211efa43d6dc7891924670b997d75ed",
+    "sharedTestsSource": "95fe3542506bbec68993b4a5a1e92b96cb0b17fd",
+    "tests": {
+      "debug-checks": [
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 13,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 7,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 3,
+          "failed": 0
+        }
+      ],
+      "release-checks": [
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 13,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 7,
+          "failed": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 3,
+          "failed": 0
+        }
+      ],
+      "debug-engine": [
+        {
+          "outcome": "ok",
+          "passed": 15,
+          "failed": 0
+        }
+      ],
+      "release-engine": [
+        {
+          "outcome": "ok",
+          "passed": 15,
+          "failed": 0
+        }
+      ]
+    },
+    "pair": [
+      "app 929a9816777730783b07a48feded3f3b84bc5051 shared 95fe3542506bbec68993b4a5a1e92b96cb0b17fd",
+      "studio_lighting_reaches_the_displayed_cube exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 9.33s",
+      "material_assignment_previews_outputs_and_survives_function_editing exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 22.70s"
+    ],
+    "sharedChecks": [
+      "source 95fe3542506bbec68993b4a5a1e92b96cb0b17fd",
+      "debug tests exit=0 test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 981 filtered out; finished in 33.23s",
+      "release tests exit=0 test result: ok. 113 passed; 0 failed; 0 ignored; 0 measured; 981 filtered out; finished in 1.70s",
+      "clippy exit=0",
+      "fmt exit=0"
+    ],
+    "appChecks": [
+      "source 929a9816777730783b07a48feded3f3b84bc5051",
+      "fmt 0",
+      "layers 0",
+      "clippy 0",
+      "wasm 0"
+    ],
+    "afterExportVersion": "materialcraft-cli 0.5.0 (929a981 2026-12-10)"
+  }
+}

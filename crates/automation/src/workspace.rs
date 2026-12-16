@@ -20,6 +20,38 @@ pub struct AuthorizedWorkspace {
     read_path: Option<PathBuf>,
     write: Option<Arc<Dir>>,
     write_path: Option<PathBuf>,
+    /// A folder nothing may be written in, canonical: the app's settings folder, which a write
+    /// root chosen wide may hold ([`Self::denying_writes_in`]).
+    denied_write: Option<PathBuf>,
+}
+
+/// An encoded file held below the granted write root until every output has encoded successfully.
+pub(crate) struct StagedWrite<'a> {
+    workspace: &'a AuthorizedWorkspace,
+    root: &'a Dir,
+    target: PathBuf,
+    temporary: Option<PathBuf>,
+    name: String,
+}
+
+impl StagedWrite<'_> {
+    pub(crate) fn publish(mut self) -> Result<(), AutomationError> {
+        self.workspace.check_guard(self.root, &self.target, &self.name)?;
+        if let Some(tmp) = &self.temporary {
+            let result = self.root.rename(tmp, self.root, &self.target);
+            result.map_err(|error| file_error("write", &self.name, error))?;
+            self.temporary = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StagedWrite<'_> {
+    fn drop(&mut self) {
+        if let Some(tmp) = &self.temporary {
+            let _ = self.root.remove_file(tmp);
+        }
+    }
 }
 
 impl AuthorizedWorkspace {
@@ -28,7 +60,30 @@ impl AuthorizedWorkspace {
         let read_path = read_root.map(std::fs::canonicalize).transpose().map_err(|e| bad(e.to_string()))?;
         let write = open_root(write_root, "write")?;
         let write_path = write_root.map(std::fs::canonicalize).transpose().map_err(|e| bad(e.to_string()))?;
-        Ok(Self { read, read_path, write, write_path })
+        Ok(Self { read, read_path, write, write_path, denied_write: None })
+    }
+
+    /// The same roots with nothing written in `dir` or below it (an app's settings folder, where the
+    /// agent settings choose these very folders). A write root inside `dir` can't be written at all.
+    pub fn denying_writes_in(mut self, dir: &Path) -> Self {
+        self.denied_write = Some(canonical_lenient(dir));
+        self
+    }
+
+    /// Refuses `rel` (already validated) when it lies in the folder writes are denied in. The deepest
+    /// part of `rel` that exists is resolved inside the write capability, so a link below the root
+    /// can't stand in for the denied folder.
+    fn check_guard(&self, root: &Dir, rel: &Path, path: &str) -> Result<(), AutomationError> {
+        let (Some(denied), Some(base)) = (&self.denied_write, &self.write_path) else { return Ok(()) };
+        let resolved = rel.ancestors().find_map(|ancestor| {
+            let existing = if ancestor.as_os_str().is_empty() { Path::new(".") } else { ancestor };
+            let rest = rel.strip_prefix(ancestor).ok()?;
+            root.canonicalize(existing).ok().map(|found| base.join(found).join(rest))
+        });
+        if inside(&resolved.unwrap_or_else(|| base.join(rel)), denied) {
+            return Err(bad(format!("`{path}` is in MaterialCraft's settings folder, which agents can't write to")));
+        }
+        Ok(())
     }
 
     /// Engine identities are absolute. Actual dependency reads still go through the directory capability.
@@ -71,7 +126,10 @@ impl AuthorizedWorkspace {
         // Writes through this handle no longer traverse the original directory alias
         let dir = root.open_dir(&resolved_ancestor).map_err(|error| file_error("resolve destination", path, error))?;
         let destination = write_path.join(relative);
-        let workspace = Self { write: Some(Arc::new(dir)), write_path: Some(write_path), ..Self::default() };
+        let workspace = Self { write: Some(Arc::new(dir)), write_path: Some(write_path), denied_write: self.denied_write.clone(), ..Self::default() };
+        if workspace.denied_write.as_deref().is_some_and(|denied| inside(&destination, denied)) {
+            return Err(bad(format!("`{path}` is in MaterialCraft's settings folder, which agents can't write to")));
+        }
         Ok((destination, workspace, save_path))
     }
 
@@ -109,8 +167,13 @@ impl AuthorizedWorkspace {
 
     /// Create or replace one file below the write root: a temporary file beside the target, synced and renamed over it. The parent directory must exist
     pub fn write(&self, path: &str, bytes: &[u8]) -> Result<(), AutomationError> {
+        self.stage(path, bytes)?.publish()
+    }
+
+    pub(crate) fn stage(&self, path: &str, bytes: &[u8]) -> Result<StagedWrite<'_>, AutomationError> {
         let rel = relative_path(path)?;
         let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
+        self.check_guard(root, &rel, path)?;
         let leaf = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tmp = rel.with_file_name(format!(".{leaf}.{}.tmp", std::process::id()));
         let mut options = OpenOptions::new();
@@ -118,27 +181,25 @@ impl AuthorizedWorkspace {
 
         // Only the writer that acquired the staging file may remove it
         let mut file = root.open_with(&tmp, &options).map_err(|error| file_error("write", path, error))?;
+        let staged = StagedWrite { workspace: self, root, target: rel, temporary: Some(tmp), name: path.to_owned() };
         let written = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
-
-        if let Err(error) = written.and_then(|()| root.rename(&tmp, root, &rel)) {
-            let _ = root.remove_file(&tmp);
-            return Err(file_error("write", path, error));
-        }
-
-        Ok(())
+        written.map_err(|error| file_error("write", path, error))?;
+        Ok(staged)
     }
 
     /// Validate the write capability and relative path before cooking
     pub fn check_write(&self, path: &str) -> Result<(), AutomationError> {
-        relative_path(path)?;
-        self.write.as_ref().map(|_| ()).ok_or_else(|| denied("write"))
+        let rel = relative_path(path)?;
+        let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
+        self.check_guard(root, &rel, path)
     }
 
     /// Create a directory and its parents below the write root
     pub fn create_dir_all(&self, path: &str) -> Result<(), AutomationError> {
         let rel = relative_path(path)?;
         let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
+        self.check_guard(root, &rel, path)?;
         root.create_dir_all(&rel).map_err(|e| file_error("create", path, e))
     }
 
@@ -146,6 +207,7 @@ impl AuthorizedWorkspace {
     pub fn write_resource(&self, path: &str, bytes: &[u8]) -> Result<(), AutomationError> {
         let rel = relative_path(path)?;
         let root = self.write.as_ref().ok_or_else(|| denied("write"))?;
+        self.check_guard(root, &rel, path)?;
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         match root.open_with(&rel, &options) {
@@ -203,6 +265,30 @@ fn regular_read_options() -> OpenOptions {
         options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
     options
+}
+
+/// `path` canonical where it exists: its deepest existing ancestor resolved, the rest appended.
+fn canonical_lenient(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|ancestor| {
+            let found = std::fs::canonicalize(ancestor).ok()?;
+            Some(found.join(path.strip_prefix(ancestor).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Whether `path` is `dir` or below it; letter case is ignored where the file system ignores it.
+fn inside(path: &Path, dir: &Path) -> bool {
+    let parts = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| {
+                let part = c.as_os_str().to_string_lossy();
+                if cfg!(any(windows, target_os = "macos")) { part.to_lowercase() } else { part.into_owned() }
+            })
+            .collect()
+    };
+    let (path, dir) = (parts(path), parts(dir));
+    path.len() >= dir.len() && path[..dir.len()] == dir[..]
 }
 
 fn open_root(path: Option<&Path>, authority: &str) -> Result<Option<Arc<Dir>>, AutomationError> {
@@ -265,7 +351,9 @@ fn file_error(op: &str, path: &str, e: std::io::Error) -> AutomationError {
 
 /// Route file access through the workspace boundary
 pub fn authorize_command(id: &str, params: &Value) -> Result<(), AutomationError> {
-    let has_path = ["path", "dir"].iter().any(|k| params.get(k).is_some_and(|v| !v.is_null()));
+    let has_path = ["path", "dir"].iter().any(|k| params.get(k).is_some_and(|v| !v.is_null()))
+        // The 2D view's background image is a file the window reads when it draws
+        || (id == "view.2d" && params.get("background").is_some_and(|v| !v.is_null()));
     let ok = match id {
         "material.cook" => !has_path && params.get("inputs").is_none_or(|v| v.is_null() || v.as_object().is_some_and(|o| o.is_empty())),
         "file.new" | "file.newPackage" | "file.newAtomicSample" => !has_path,
@@ -361,6 +449,31 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(staging).unwrap(), b"pending save");
         assert!(!inside.join("scene.sbs").exists());
+    }
+
+    #[test]
+    fn a_late_export_write_failure_preserves_earlier_maps_and_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let (inside, _, workspace) = roots(directory.path());
+        let mut app = crate::Headless::new(materialcraft_engine::new_session(), crate::Filesystem::Workspace(workspace.clone()));
+        app.command_run("graph.size", json!({"width":16})).unwrap();
+        let source = app.command_run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].clone();
+        for name in ["first", "second"] {
+            app.command_run("graph.node.add", json!({"def":"output", "params":{"identifier":name}, "connectFrom":{"node":source}})).unwrap();
+        }
+        workspace.write("first.png", b"previous export").unwrap();
+        let pending = workspace.stage("second.png", b"other writer").unwrap();
+        let request = json!({"dir":".", "pattern":"$(identifier)"});
+
+        assert!(matches!(app.export(&request), Err(AutomationError::Io(_))));
+        assert_eq!(std::fs::read(inside.join("first.png")).unwrap(), b"previous export");
+        drop(pending);
+        assert_eq!(std::fs::read_dir(&inside).unwrap().count(), 1);
+
+        app.export(&request).unwrap();
+        let first = std::fs::read(inside.join("first.png")).unwrap();
+        assert_ne!(first, b"previous export");
+        assert_eq!(first, std::fs::read(inside.join("second.png")).unwrap());
     }
 
     #[test]
@@ -465,6 +578,8 @@ mod tests {
             assert!(authorize_command(id, &json!({"dir": "/etc"})).is_err(), "{id}");
         }
         assert!(authorize_command("file.new", &json!({"template": "atomics"})).is_ok());
+        assert!(authorize_command("view.2d", &json!({"background": "/etc/x.png"})).is_err(), "the 2D view reads its background image");
+        assert!(authorize_command("view.2d", &json!({"background": null, "tiling": true})).is_ok(), "clearing it reads nothing");
         assert!(authorize_command("graph.node.add", &json!({"def": "blur", "path": null})).is_ok());
     }
 

@@ -37,12 +37,12 @@ pub enum PatternEdit {
 }
 
 impl PatternEdit {
-    pub(crate) fn apply(&self, graph: &mut PatternGraph) -> Result<Json, String> {
+    pub(crate) fn apply(&self, graph: &mut PatternGraph, grid: u32) -> Result<Json, String> {
         match self {
             Self::Add { kind, at, snap } => {
                 let id = graph.add(*kind)?;
                 if let Some(node) = graph.nodes.last_mut() {
-                    node.position = crate::graph_grid::snap_position(*at, *snap);
+                    node.position = crate::graph_grid::snap_position(*at, snap.then_some(grid));
                 }
                 return Ok(json!({"id": id}));
             }
@@ -54,7 +54,7 @@ impl PatternEdit {
                 }
                 for node in &mut graph.nodes {
                     if ids.contains(&node.id) {
-                        node.position = crate::graph_grid::translate(node.position, *by, *snap);
+                        node.position = crate::graph_grid::translate(node.position, *by, snap.then_some(grid));
                     }
                 }
             }

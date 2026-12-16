@@ -23,8 +23,10 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 fn rect_of(parameters: &J) -> Option<[f32; 4]> {
     let values = parameters.get("rect")?.as_array()?;
-    let value: Vec<f32> = values.iter().filter_map(J::as_f64).map(|value| value as f32).filter(|value| value.is_finite()).collect();
-    (value.len() == 4).then(|| [value[0].clamp(-1e7, 1e7), value[1].clamp(-1e7, 1e7), value[2].clamp(10.0, 1e6), value[3].clamp(10.0, 1e6)])
+    let [x, y, width, height] = values.as_slice() else { return None };
+    let [x, y, width, height] = [x.as_f64()? as f32, y.as_f64()? as f32, width.as_f64()? as f32, height.as_f64()? as f32];
+    let (width, height) = (width.max(10.0), height.max(10.0));
+    ((x + width).is_finite() && (y + height).is_finite()).then_some([x, y, width, height])
 }
 
 fn color_of(parameters: &J) -> Option<[f32; 4]> {
@@ -106,7 +108,7 @@ fn frame_move(session: &mut Session, parameters: &J) -> Result<J> {
     let target = crate::AnnotationTarget::resolve(session, parameters)?;
     let id = u64p(parameters, "id").ok_or_else(|| bad("graph.frame.move", "`id` is required"))?;
     let offset = point(parameters, "by").ok_or_else(|| bad("graph.frame.move", "`by` is required"))?;
-    let offset = crate::graph_grid::snap_position(offset, boolp(parameters, "snapToGrid").unwrap_or(false));
+    let offset = crate::graph_grid::snap_position(offset, session.snap_grid(boolp(parameters, "snapToGrid").unwrap_or(false)));
     let items = target.items(session)?;
     let frame = items.frames.iter().find(|frame| frame.id == id).ok_or_else(|| bad("graph.frame.move", "frame does not exist"))?;
     let contents = target.capture_frame(session, frame)?;

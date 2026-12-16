@@ -1,0 +1,653 @@
+{
+  "linuxHost": {
+    "cpu": "AMD Ryzen 9 5950X",
+    "normalCompute": "NVIDIA GeForce RTX 3070 (Vulkan)",
+    "rayonThreads": 8,
+    "nativePresentation": "software Vulkan, Xvfb and AT-SPI",
+    "browserPresentation": "Brave headless, SwiftShader WebGL2"
+  },
+  "binaries": {
+    "before-cli": "b835dfa55e3cb2ea3d688edeb12012c4ddefb51578110d74ebc29fabb1675fa4",
+    "delivered-cli": "06695d76729443e32c282cd1427c656a02162ec56b0cdd39d21da6ff357b7c9f",
+    "before-desktop": "defa133084c4f99b7fd19c6fca6828d5d7872626299748760d3b74b6cda136b6",
+    "delivered-desktop": "19aa877b6594ac797d9157d2cc267bbc68182a6db174b93f78d61289eb9e232b"
+  },
+  "initialCpuBeforeSharedEdits": {
+    "readyMs": 674.48,
+    "reloadMs": [
+      698.67,
+      669.56,
+      664.49
+    ],
+    "entries": 869,
+    "openMiB": 718.12890625,
+    "editsMiB": 3231.2109375,
+    "editMedianMs": 36.318,
+    "editP95Ms": 43.658,
+    "undoMedianMs": 23.78
+  },
+  "releaseEditHistory": {
+    "before": [
+      {
+        "readyMs": 612.055,
+        "reloadMs": [
+          633.262,
+          658.806,
+          657.145
+        ],
+        "entries": 869,
+        "openMiB": 565.66796875,
+        "editsMiB": 3229.06640625,
+        "editMedianMs": 37.448,
+        "editP95Ms": 43.777,
+        "undoMedianMs": 27.631
+      },
+      {
+        "readyMs": 651.781,
+        "reloadMs": [
+          686.934,
+          723.775,
+          682.163
+        ],
+        "entries": 869,
+        "openMiB": 566.5703125,
+        "editsMiB": 3229.59375,
+        "editMedianMs": 36.914,
+        "editP95Ms": 46.96,
+        "undoMedianMs": 21.621499999999997
+      },
+      {
+        "readyMs": 658.807,
+        "reloadMs": [
+          700.24,
+          720.797,
+          675.509
+        ],
+        "entries": 869,
+        "openMiB": 565.578125,
+        "editsMiB": 3242.23828125,
+        "editMedianMs": 35.679500000000004,
+        "editP95Ms": 42.901,
+        "undoMedianMs": 18.5135
+      }
+    ],
+    "after": [
+      {
+        "readyMs": 139.524,
+        "reloadMs": [
+          34.356,
+          34.864,
+          32.321
+        ],
+        "entries": 869,
+        "openMiB": 347.33203125,
+        "editsMiB": 463.5234375,
+        "editMedianMs": 3.5679999999999996,
+        "editP95Ms": 4.109,
+        "undoMedianMs": 2.4290000000000003
+      },
+      {
+        "readyMs": 141.861,
+        "reloadMs": [
+          33.202,
+          33.873,
+          34.763
+        ],
+        "entries": 869,
+        "openMiB": 339.56640625,
+        "editsMiB": 455.82421875,
+        "editMedianMs": 3.556,
+        "editP95Ms": 4.031,
+        "undoMedianMs": 2.457
+      },
+      {
+        "readyMs": 151.76,
+        "reloadMs": [
+          33.619,
+          34.574,
+          31.921
+        ],
+        "entries": 869,
+        "openMiB": 344.0,
+        "editsMiB": 460.88671875,
+        "editMedianMs": 3.623,
+        "editP95Ms": 4.344,
+        "undoMedianMs": 2.4115
+      }
+    ]
+  },
+  "editHistoryDuringSharedCoreBuilds": {
+    "before": [
+      {
+        "readyMs": 741.948,
+        "reloadMs": [
+          792.04,
+          875.278,
+          787.062
+        ],
+        "entries": 869,
+        "openMiB": 578.8046875,
+        "editsMiB": 3225.71875,
+        "editMedianMs": 53.819,
+        "editP95Ms": 88.703,
+        "undoMedianMs": 44.445
+      },
+      {
+        "readyMs": 1350.875,
+        "reloadMs": [
+          1502.169,
+          1470.075,
+          1351.367
+        ],
+        "entries": 869,
+        "openMiB": 562.1875,
+        "editsMiB": 3255.43359375,
+        "editMedianMs": 91.0685,
+        "editP95Ms": 112.546,
+        "undoMedianMs": 78.176
+      },
+      {
+        "readyMs": 1113.412,
+        "reloadMs": [
+          915.485,
+          987.63,
+          1089.546
+        ],
+        "entries": 869,
+        "openMiB": 562.203125,
+        "editsMiB": 3225.91015625,
+        "editMedianMs": 80.8155,
+        "editP95Ms": 105.473,
+        "undoMedianMs": 73.0455
+      }
+    ],
+    "after": [
+      {
+        "readyMs": 292.742,
+        "reloadMs": [
+          53.235,
+          50.307,
+          50.162
+        ],
+        "entries": 869,
+        "openMiB": 348.35546875,
+        "editsMiB": 459.87890625,
+        "editMedianMs": 9.4335,
+        "editP95Ms": 20.08,
+        "undoMedianMs": 3.9539999999999997
+      },
+      {
+        "readyMs": 303.231,
+        "reloadMs": [
+          62.674,
+          54.776,
+          60.729
+        ],
+        "entries": 869,
+        "openMiB": 355.00390625,
+        "editsMiB": 472.87890625,
+        "editMedianMs": 19.8955,
+        "editP95Ms": 25.614,
+        "undoMedianMs": 15.726500000000001
+      },
+      {
+        "readyMs": 272.251,
+        "reloadMs": [
+          57.04,
+          61.239,
+          61.668
+        ],
+        "entries": 869,
+        "openMiB": 347.359375,
+        "editsMiB": 464.98046875,
+        "editMedianMs": 16.5775,
+        "editP95Ms": 29.647,
+        "undoMedianMs": 13.398
+      }
+    ]
+  },
+  "nativeWindow": {
+    "before": {
+      "mapped": 0.8915552289981861,
+      "actionable": 2.244085971004097,
+      "selected": true,
+      "settledAfterDragMs": 1419.3830209842417,
+      "settledCpuCores": 0.0,
+      "quietWindows": 3,
+      "idleWaitSeconds": 6,
+      "cpuWindows": [
+        7.758,
+        7.448,
+        0.85,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "roles": 338
+    },
+    "after": {
+      "mapped": 0.22434358598547988,
+      "actionable": 1.8727026309934445,
+      "selected": true,
+      "settledAfterDragMs": 343.5385570046492,
+      "settledCpuCores": 0.0,
+      "quietWindows": 3,
+      "idleWaitSeconds": 7,
+      "cpuWindows": [
+        7.877,
+        7.833,
+        7.687,
+        2.869,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "roles": 338
+    },
+    "secondBefore": {
+      "mapped": 0.8525786749960389,
+      "actionable": 1.8144484879740048,
+      "selected": true,
+      "settledAfterDragMs": 829.0790600003675,
+      "settledCpuCores": 0.0,
+      "quietWindows": 3,
+      "idleWaitSeconds": 6,
+      "cpuWindows": [
+        6.401,
+        5.249,
+        0.09,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "roles": 338
+    },
+    "secondAfter": {
+      "mapped": 0.2191913080168888,
+      "actionable": 1.6264913020131644,
+      "selected": true,
+      "settledAfterDragMs": 1137.193489994388,
+      "settledCpuCores": 0.0,
+      "quietWindows": 3,
+      "idleWaitSeconds": 5,
+      "cpuWindows": [
+        6.598,
+        3.299,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "roles": 338
+    },
+    "fullResolutionCpuPixels": {
+      "editP95FrameMs": 52.945297000000004,
+      "frames": 115,
+      "intermediateFrames": 103,
+      "lastEditToExactMs": 4197.873525,
+      "latestPixelsMatch": true,
+      "maxFrameMs": 94.524825
+    },
+    "autosave": {
+      "before": [
+        9,
+        16396,
+        "3.125"
+      ],
+      "recovery": [
+        9,
+        16396,
+        "56.3"
+      ],
+      "secsSinceEdit": 55.1
+    },
+    "reopenedAutosave": {
+      "graphs": 9,
+      "nodes": 16396,
+      "intensity": 56.29999923706055
+    }
+  },
+  "browser": {
+    "initialBefore": {
+      "browser": "Brave Browser 158.1.100.58",
+      "contexts": [
+        "webgl2"
+      ],
+      "startupSeconds": 7.114,
+      "frames": 395,
+      "maxGapMs": 1699.9,
+      "gapsOver100Ms": 6,
+      "gapsOver500Ms": 1,
+      "exceptions": [],
+      "downloadSha256": {
+        "New_graph_1_height.png": "50e8055e404c2a967ec5e254bc79aee6f5d9adc89dfdcbf355428b0e80428602",
+        "Untitled package.mcraft": "88c6d2a56cdf95e2dac579320a057286c72d37da826ddac68851f42864a7108c"
+      }
+    },
+    "firstAfter": {
+      "browser": "Brave Browser 158.1.100.58",
+      "contexts": [
+        "webgl2"
+      ],
+      "startupSeconds": 3.879,
+      "frames": 368,
+      "maxGapMs": 783.4,
+      "gapsOver100Ms": 8,
+      "gapsOver500Ms": 2,
+      "exceptions": [],
+      "downloadSha256": {
+        "New_graph_1_height.png": "50e8055e404c2a967ec5e254bc79aee6f5d9adc89dfdcbf355428b0e80428602",
+        "Untitled package.mcraft": "88c6d2a56cdf95e2dac579320a057286c72d37da826ddac68851f42864a7108c"
+      }
+    },
+    "before": {
+      "browser": "Brave Browser 158.1.100.58",
+      "contexts": [
+        "webgl2"
+      ],
+      "startupSeconds": 3.304,
+      "frames": 397,
+      "maxGapMs": 1533.4,
+      "gapsOver100Ms": 8,
+      "gapsOver500Ms": 1,
+      "exceptions": [],
+      "downloadSha256": {
+        "New_graph_1_height.png": "50e8055e404c2a967ec5e254bc79aee6f5d9adc89dfdcbf355428b0e80428602",
+        "Untitled package.mcraft": "88c6d2a56cdf95e2dac579320a057286c72d37da826ddac68851f42864a7108c"
+      }
+    },
+    "after": {
+      "browser": "Brave Browser 158.1.100.58",
+      "contexts": [
+        "webgl2"
+      ],
+      "startupSeconds": 3.443,
+      "frames": 367,
+      "maxGapMs": 766.6,
+      "gapsOver100Ms": 10,
+      "gapsOver500Ms": 2,
+      "exceptions": [],
+      "downloadSha256": {
+        "New_graph_1_height.png": "50e8055e404c2a967ec5e254bc79aee6f5d9adc89dfdcbf355428b0e80428602",
+        "Untitled package.mcraft": "88c6d2a56cdf95e2dac579320a057286c72d37da826ddac68851f42864a7108c"
+      }
+    }
+  },
+  "exports": {
+    "cpuBmp": {
+      "beforePeakKiB": 557264,
+      "afterPeakKiB": 355240,
+      "bytes": 268437408,
+      "matchedSha256": {
+        "Maps_plane0.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane1.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane10.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane11.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane12.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane13.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane14.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane15.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane2.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane3.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane4.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane5.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane6.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane7.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane8.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5",
+        "Maps_plane9.bmp": "a2c9e204a28204dd3998892be4639308b8acf3bd28d4c42c5c2c03858daea3d5"
+      }
+    },
+    "bricksCli": {
+      "firstBefore": {
+        "wallSeconds": 43.167,
+        "peakKiB": 9156736,
+        "cooks": [
+          "1024: 5825.6 ms, 2/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}",
+          "2048: 14376.9 ms, 2/144 cached, 8 top-level GPU nodes, completed GPU operations including instances: {'blur': 7, 'directional_blur': 7, 'directional_warp': 139}",
+          "2048 repeat: 3.7 ms, 144/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}"
+        ]
+      },
+      "firstAfter": {
+        "wallSeconds": 32.844,
+        "peakKiB": 4994704,
+        "cooks": [
+          "1024: 6813.8 ms, 2/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}",
+          "2048: 22140.5 ms, 2/144 cached, 9 top-level GPU nodes, completed GPU operations including instances: {'blur': 8, 'directional_blur': 4, 'directional_warp': 139}",
+          "2048 repeat: 6.6 ms, 144/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}"
+        ]
+      },
+      "secondBefore": {
+        "wallSeconds": 71.507,
+        "peakKiB": 8433360,
+        "cooks": [
+          "1024: 9823.0 ms, 2/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}",
+          "2048: 23225.7 ms, 2/144 cached, 8 top-level GPU nodes, completed GPU operations including instances: {'blur': 7, 'directional_blur': 6, 'directional_warp': 139}",
+          "2048 repeat: 6.1 ms, 144/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}"
+        ]
+      },
+      "secondAfter": {
+        "wallSeconds": 35.796,
+        "peakKiB": 6520088,
+        "cooks": [
+          "1024: 9443.4 ms, 2/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}",
+          "2048: 23124.8 ms, 2/144 cached, 8 top-level GPU nodes, completed GPU operations including instances: {'blur': 7, 'directional_blur': 6, 'directional_warp': 139}",
+          "2048 repeat: 4.9 ms, 144/144 cached, 0 top-level GPU nodes, completed GPU operations including instances: {}"
+        ]
+      }
+    },
+    "bricksMcp": {
+      "before": [
+        {
+          "stage": "open",
+          "s": 17.521,
+          "VmHWM": 6555756,
+          "VmRSS": 6099460
+        },
+        {
+          "stage": "cook1024",
+          "s": 6.199,
+          "VmHWM": 7025604,
+          "VmRSS": 5227276,
+          "gpuOperations": {
+            "blur": 6,
+            "directional_blur": 3,
+            "directional_warp": 139
+          }
+        },
+        {
+          "stage": "export1024",
+          "s": 6.006,
+          "VmHWM": 7025604,
+          "VmRSS": 5472508
+        },
+        {
+          "stage": "cook2048",
+          "s": 16.492,
+          "VmHWM": 10500852,
+          "VmRSS": 9994024,
+          "gpuOperations": {
+            "blur": 9,
+            "directional_blur": 6,
+            "directional_warp": 139
+          }
+        },
+        {
+          "stage": "export2048",
+          "s": 18.343,
+          "VmHWM": 12051740,
+          "VmRSS": 9410008
+        },
+        {
+          "stage": "repeat",
+          "s": 0.016,
+          "VmHWM": 12051740,
+          "VmRSS": 9408796,
+          "hits": 144
+        }
+      ],
+      "stagingOnly": [
+        {
+          "stage": "open",
+          "s": 17.533,
+          "VmHWM": 6653596,
+          "VmRSS": 6049988
+        },
+        {
+          "stage": "cook1024",
+          "s": 5.297,
+          "VmHWM": 6672896,
+          "VmRSS": 4560436,
+          "gpuOperations": {
+            "blur": 6,
+            "directional_blur": 5,
+            "directional_warp": 138
+          }
+        },
+        {
+          "stage": "export1024",
+          "s": 5.291,
+          "VmHWM": 6672896,
+          "VmRSS": 5265200
+        },
+        {
+          "stage": "cook2048",
+          "s": 18.711,
+          "VmHWM": 9812508,
+          "VmRSS": 9173780,
+          "gpuOperations": {
+            "blur": 8,
+            "directional_blur": 6,
+            "directional_warp": 138
+          }
+        },
+        {
+          "stage": "export2048",
+          "s": 22.131,
+          "VmHWM": 12487788,
+          "VmRSS": 10275340
+        },
+        {
+          "stage": "repeat",
+          "s": 0.018,
+          "VmHWM": 12487788,
+          "VmRSS": 10177428,
+          "hits": 144
+        }
+      ],
+      "after": [
+        {
+          "stage": "open",
+          "s": 24.272,
+          "VmHWM": 6587660,
+          "VmRSS": 6131240
+        },
+        {
+          "stage": "cook1024",
+          "s": 6.869,
+          "VmHWM": 7191804,
+          "VmRSS": 5353396,
+          "gpuOperations": {
+            "blur": 7,
+            "directional_blur": 5,
+            "directional_warp": 138
+          }
+        },
+        {
+          "stage": "export1024",
+          "s": 0.643,
+          "VmHWM": 7191804,
+          "VmRSS": 5365756
+        },
+        {
+          "stage": "cook2048",
+          "s": 21.881,
+          "VmHWM": 8856504,
+          "VmRSS": 8228400,
+          "gpuOperations": {
+            "blur": 8,
+            "directional_blur": 6,
+            "directional_warp": 139
+          }
+        },
+        {
+          "stage": "export2048",
+          "s": 1.668,
+          "VmHWM": 8856504,
+          "VmRSS": 8006648
+        },
+        {
+          "stage": "repeat",
+          "s": 0.008,
+          "VmHWM": 8856504,
+          "VmRSS": 8005408,
+          "hits": 144
+        }
+      ],
+      "repeatWithPublishedScript": {
+        "stages": [
+          {
+            "stage": "open",
+            "ms": 21108.488,
+            "peakKiB": 6115684,
+            "residentKiB": 5609448
+          },
+          {
+            "stage": "cook1024",
+            "ms": 5246.175,
+            "peakKiB": 6473140,
+            "residentKiB": 4490020
+          },
+          {
+            "stage": "export1024",
+            "ms": 534.055,
+            "peakKiB": 6473140,
+            "residentKiB": 4501980
+          },
+          {
+            "stage": "cook2048",
+            "ms": 20314.663,
+            "peakKiB": 9214176,
+            "residentKiB": 8518256
+          },
+          {
+            "stage": "export2048",
+            "ms": 1246.843,
+            "peakKiB": 9214176,
+            "residentKiB": 8528156
+          },
+          {
+            "stage": "repeat",
+            "ms": 5.392,
+            "peakKiB": 9214176,
+            "residentKiB": 8528180,
+            "cacheHits": 144
+          }
+        ],
+        "filesVerified": 18
+      },
+      "outputReference": "brick-resize-png16.json"
+    }
+  },
+  "verification": {
+    "workspaceRelease": "passed",
+    "testReleaseProfile": {
+      "lto": false,
+      "codegenUnits": 16
+    },
+    "targetedRegressions": [
+      "a_bake_reuses_an_unchanged_preview_instance",
+      "a_bake_acquires_stamp_inputs_afresh_after_an_editor_precision_change",
+      "a_late_export_write_failure_preserves_earlier_maps_and_can_be_retried",
+      "suspended_nested_cook_resumes_with_identical_pixels_and_obeys_cancellation",
+      "single_map_download_matches_its_member_in_the_multi_map_zip",
+      "reload_reuses_unchanged_packages_and_rechecks_missing_and_changed_sidecars",
+      "panic_hunt"
+    ],
+    "editorExplicitCpuAndGpu": "passed",
+    "threeLibraryPreviewsAfterRelaunch": "passed",
+    "workspaceClippyAllTargets": "passed",
+    "architectureLayers": "passed",
+    "wasmCrates": "passed",
+    "releaseBrowserBuild": "passed",
+    "formatting": "passed"
+  }
+}

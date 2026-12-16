@@ -12,10 +12,6 @@ pub(crate) fn execute(session: &mut Session, command: &str, parameters: &Json, s
 
 fn run(session: &mut Session, command: &str, parameters: &Json, target: SelectionTarget, swapping: bool) -> Result<Json> {
     let entries = parameters.get("wires").and_then(Json::as_array).ok_or_else(|| bad(command, "wires must be a list of {to, toPort}"))?;
-    if entries.len() > 4096 {
-        return Err(bad(command, "at most 4096 links"));
-    }
-
     let wires = entries
         .iter()
         .map(|entry| {

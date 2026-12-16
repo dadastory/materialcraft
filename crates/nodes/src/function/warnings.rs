@@ -1,47 +1,63 @@
 use materialcraft_core::FunctionGraph;
 use std::collections::BTreeMap;
 
-pub fn warnings(graph: &FunctionGraph) -> Vec<String> {
-    let Some(output) = super::output_node(graph) else { return vec!["No output node defined".into()] };
-
-    // Match the evaluator's node budget to bound work on malformed graphs
-    if graph.nodes.len() > 4096 {
-        return vec!["Function exceeds the 4096-node limit".into()];
+struct Body<'a> {
+    remaining: BTreeMap<u32, &'a materialcraft_core::FunctionNode>,
+    pending: Vec<u32>,
+    has_value_source: bool,
+}
+impl<'a> Body<'a> {
+    fn new(graph: &'a FunctionGraph) -> Option<Self> {
+        Some(Self {
+            remaining: graph.nodes.iter().map(|node| (node.id, node)).collect(),
+            pending: vec![super::output_node(graph)?.id],
+            has_value_source: false,
+        })
     }
-    let mut remaining: BTreeMap<_, _> = graph.nodes.iter().map(|node| (node.id, node)).collect();
-    let mut pending = vec![output.id];
-    let mut has_value_source = false;
-    while let Some(id) = pending.pop() {
-        let Some(node) = remaining.remove(&id) else { continue };
+}
+
+pub fn warnings(graph: &FunctionGraph) -> Vec<String> {
+    let Some(root) = Body::new(graph) else { return vec!["No output node defined".into()] };
+    let mut stack = vec![root];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(body) = stack.last_mut() {
+        let Some(id) = body.pending.pop() else {
+            if !body.has_value_source {
+                return vec!["Output node has no connected value source".into()];
+            }
+            stack.pop();
+            continue;
+        };
+        let Some(node) = body.remaining.remove(&id) else { continue };
         if node.missing.is_some() {
             return vec![format!("Missing function operation `{}`", node.op)];
         }
-
+        let mut child = None;
         if let Some(instance) = &node.instance {
             if node.inputs.len() != instance.inputs.len()
                 || instance.inputs.iter().zip(&node.inputs).any(|(port, input)| input.is_none() && !instance.defaults.contains_key(&port.identifier))
             {
                 return vec![format!("{}: missing input connection", instance.graph)];
             }
-            has_value_source |= !instance.defaults.is_empty();
+            body.has_value_source |= !instance.defaults.is_empty();
             match &node.source {
                 Some(Err(error)) => return vec![error.clone()],
                 None => return vec![format!("{}: source is unavailable", instance.graph)],
-                Some(Ok(source)) => {
-                    let warnings = warnings(source);
-                    if !warnings.is_empty() {
-                        return warnings;
-                    }
+                Some(Ok(source)) if seen.insert(std::sync::Arc::as_ptr(source)) => {
+                    let Some(frame) = Body::new(source) else { return vec!["No output node defined".into()] };
+                    child = Some(frame);
                 }
+                _ => {}
             }
         } else if super::definition(&node.op).is_none() {
             continue;
         }
         let inputs = super::input_identifiers(node).count();
-        has_value_source |= inputs == 0;
-        pending.extend(node.inputs.iter().take(inputs).flatten().copied());
+        body.has_value_source |= inputs == 0;
+        body.pending.extend(node.inputs.iter().take(inputs).flatten().copied());
+        stack.extend(child);
     }
-    if has_value_source { Vec::new() } else { vec!["Output node has no connected value source".into()] }
+    Vec::new()
 }
 
 #[cfg(test)]

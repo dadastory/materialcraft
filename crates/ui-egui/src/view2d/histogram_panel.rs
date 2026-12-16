@@ -1,148 +1,133 @@
 //! The Histogram panel: the plot with its selectable range, and what the image and the selection hold
 
-use egui::{Color32, Painter, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
-use egui_phosphor::regular as icon;
+use craft_behavior::ColumnWidth;
+use craft_imaging::ui::histogram::{ChannelColor, Histogram as Plot, HistogramData, HistogramScale, LevelRange, PlotHeight};
+use craft_ui::buttons::ToggleButton;
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::{Shade, Text};
+use craft_ui::layout_components::{Grid, Row, Stack};
+use craft_ui::pickers::Select;
+use craft_ui::sections::{HeaderAction, Panel};
+use craft_ui::style::TypeRole;
+use egui::Ui;
 use materialcraft_engine::HistogramChannel;
 use serde_json::{Value, json};
 
-use super::histogram::{BINS, Histogram, level};
+use super::histogram::{BINS, Histogram, column, level};
 use super::shown::Shown;
 use crate::MaterialCraftApp;
-use crate::i18n::tr;
-use crate::theme::Tokens;
+use crate::i18n::{tr, trf};
 
-/// Width of the column with the channel choice and the counts
-const STATISTICS_WIDTH: f32 = 164.0;
-const MIN_PLOT_WIDTH: f32 = 48.0;
-/// Distance between the diagonal lines over the unused part of the range
-const HATCH_SPACING: f32 = 6.0;
-const TEXT_SIZE: f32 = 10.5;
-
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown) {
-    let mut close = false;
-    crate::widgets::panel_header(ui, tr("Histogram"), |ui| {
-        close = crate::widgets::icon_button(ui, icon::X, tr("Close the Histogram panel"), false, 18.0).clicked();
-    });
-
+/// `weight` is the panel's share of the row it fills; the caller (views-w4) passes it and adds no container.
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weight: f32) {
     let channel = if shown.image.is_gray() { HistogramChannel::Luminance } else { app.session.view2d.histogram_channel };
-    let histogram = counted(app, shown, channel);
-    let height = ui.available_height().max(1.0);
 
-    ui.horizontal_top(|ui| {
-        let width = (ui.available_width() - STATISTICS_WIDTH - ui.spacing().item_spacing.x).max(MIN_PLOT_WIDTH);
-        plot(app, ui, &histogram, vec2(width, height));
-        egui::ScrollArea::vertical().id_salt("view2d-histogram-statistics-scroll").max_height(height).show(ui, |ui| {
-            ui.vertical(|ui| statistics(app, ui, shown, &histogram, channel));
+    // The panel distinguishes pending readback from a lost device
+    let counted = counted(app, ui.ctx(), shown, channel);
+    let missing = counted.is_none().then(|| if shown.image.unreadable() { tr("The image could not be read from the GPU") } else { tr("Reading the image") });
+    let histogram = counted.unwrap_or_else(|| {
+        let series = if channel == HistogramChannel::Rgb { 3 } else { 1 };
+        Histogram { series: vec![[0; BINS]; series], pixels: 0, used: [0.0, 0.0] }
+    });
+    let bits = if app.session.view2d.histogram_bits == 0 { shown.histogram_bits() } else { app.session.view2d.histogram_bits };
+    let sqrt = app.session.view2d.histogram_sqrt;
+    let selection = app.session.view2d.histogram_selection;
+
+    let data = match &histogram.series[..] {
+        [one] => HistogramData::tone(&one[..], ChannelColor::Neutral),
+        [red, green, blue] => HistogramData::rgb([&red[..], &green[..], &blue[..]]),
+        _ => HistogramData::tone(&[0_u32; 0][..], ChannelColor::Neutral),
+    };
+    let data = if sqrt { data.scale(HistogramScale::Sqrt) } else { data };
+
+    let given = selection.map(|[low, high]| LevelRange::new(column(low) as f32, column(high) as f32));
+    let used = LevelRange::new(column(histogram.used[0]) as f32, column(histogram.used[1]) as f32);
+    let mut picked = None;
+    let mut channel_pick = None;
+    let mut bits_pick = None;
+    let mut sqrt_pick = None;
+
+    let panel = Panel::new(tr("Histogram")).titled().actions([HeaderAction::Close]).fill_weight(weight).show(ui, |ui, _| {
+        Row::new().fill().show(ui, |ui, _| {
+            // The plot takes what the statistics column leaves, as in production: a filling child gets the Row's rest
+            Stack::new().fill().show(ui, |ui, _| {
+                let plot = Plot::new(tr("Histogram plot"), &data).height(PlotHeight::Fill).selection(Bind::given(given)).used(used).show(ui);
+                if let Some(now) = plot.selection.value() {
+                    picked = Some(*now);
+                }
+            });
+
+            Stack::new().show(ui, |ui, _| {
+                let channels: &[HistogramChannel] = if shown.image.is_gray() { &[HistogramChannel::Luminance] } else { &HistogramChannel::ALL };
+                let entries: Vec<Entry<usize>> = channels.iter().enumerate().map(|(at, each)| Entry::new(at, tr(each.label()).to_string())).collect();
+                let at = channels.iter().position(|each| *each == channel).unwrap_or(0);
+                let pick = Select::new(tr("Histogram channel"), Bind::given(at), &entries).show(ui);
+                channel_pick = pick.value().and_then(|at| channels.get(*at).copied());
+
+                // The controls come before the read-outs, so they stay in view where the panel's height scrolls the
+                // read-outs (production fit both in its row with smaller text)
+                Row::new().show(ui, |ui, _| {
+                    let sizes = [8_u32, 16, 32];
+                    let entries: Vec<Entry<u32>> = sizes.iter().map(|each| Entry::new(*each, bits_label(*each))).collect();
+                    let pick = Select::new(tr("Histogram bit depth"), Bind::given(bits), &entries).show(ui);
+                    bits_pick = pick.value().copied();
+
+                    let toggle = ToggleButton::new(tr("Sqrt"), Bind::given(sqrt))
+                        .tooltip(tr("Plot the square root of the counts, so small counts stay visible"))
+                        .show(ui);
+                    sqrt_pick = toggle.value().copied();
+                });
+
+                match missing {
+                    Some(missing) => {
+                        Text::new(missing).shade(Shade::Muted).show(ui);
+                    }
+                    None => statistics(ui, &histogram, selection, bits),
+                }
+            });
         });
     });
 
-    if close {
+    if let Some(range) = picked {
+        let fractions = range.map(|range| [fraction(range.start), fraction(range.end)]);
+        app.run("view.2d", json!({"histogramSelection": fractions.map_or(Value::Null, |pair| json!(pair))}));
+    }
+    if let Some(channel) = channel_pick {
+        app.run("view.2d", json!({"histogramChannel": channel.id()}));
+    }
+    if let Some(bits) = bits_pick {
+        app.run("view.2d", json!({"histogramBits": bits}));
+    }
+    if let Some(sqrt) = sqrt_pick {
+        app.run("view.2d", json!({"histogramSqrt": sqrt}));
+    }
+    if panel.output.closed.is_some() {
         app.run("view.2d", json!({"histogram": false}));
     }
 }
 
-/// The histogram of the shown image, counted once per image and channel
-fn counted(app: &mut MaterialCraftApp, shown: &Shown, channel: HistogramChannel) -> Histogram {
+/// A level of the plot as a fraction of the range, the inverse of [`column`]
+fn fraction(level: f32) -> f32 {
+    level / (BINS - 1) as f32
+}
+
+/// The histogram of the shown image, counted once per image and channel. A device image counts once its host pixels
+/// arrive, read back in the background while the panel is open; until then `None`
+fn counted(app: &mut MaterialCraftApp, ctx: &egui::Context, shown: &Shown, channel: HistogramChannel) -> Option<Histogram> {
     let key = shown.key ^ (channel as u64 + 1).wrapping_mul(0x5851_f42d_4c95_7f2d);
     match &app.view2d.histogram {
-        Some((cached, histogram)) if *cached == key => histogram.clone(),
+        Some((cached, histogram)) if *cached == key => Some(histogram.clone()),
         _ => {
-            let histogram = Histogram::of(&shown.image, channel);
+            let histogram = Histogram::of(shown.image.host_or_request(ctx)?, channel);
             app.view2d.histogram = Some((key, histogram.clone()));
-            histogram
+            Some(histogram)
         }
     }
 }
 
-/// The columns, the hatched unused range and the selection; a drag selects a range and a click clears it
-fn plot(app: &mut MaterialCraftApp, ui: &mut Ui, histogram: &Histogram, size: egui::Vec2) {
-    let tokens = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    crate::widgets::name(&response, egui::Role::Image, "Histogram plot");
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, tokens.field);
-
-    let fraction_at = |x: f32| ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-    if response.drag_started() {
-        app.view2d.histogram_drag = ui.input(|input| input.pointer.press_origin()).map(|origin| fraction_at(origin.x));
-    }
-    if response.dragged()
-        && let (Some(start), Some(pointer)) = (app.view2d.histogram_drag, response.interact_pointer_pos())
-    {
-        app.run("view.2d", json!({"histogramSelection": [start, fraction_at(pointer.x)]}));
-    }
-    if response.drag_stopped() {
-        app.view2d.histogram_drag = None;
-    }
-    if response.clicked() {
-        app.run("view.2d", json!({"histogramSelection": Value::Null}));
-    }
-
-    let x_of = |fraction: f32| rect.left() + fraction * rect.width();
-    hatch(&painter, Rect::from_min_max(rect.min, pos2(x_of(histogram.used[0]), rect.bottom())), tokens.button_border);
-    hatch(&painter, Rect::from_min_max(pos2(x_of(histogram.used[1]), rect.top()), rect.max), tokens.button_border);
-
-    let colors: &[Color32] = if histogram.series.len() == 1 {
-        &[tokens.text_dim]
-    } else {
-        &[
-            Color32::from_rgba_unmultiplied(235, 80, 80, 150),
-            Color32::from_rgba_unmultiplied(80, 210, 90, 150),
-            Color32::from_rgba_unmultiplied(90, 130, 255, 150),
-        ]
-    };
-    let peak = histogram.peak() as f32;
-    let column_width = rect.width() / BINS as f32;
-    for (bins, color) in histogram.series.iter().zip(colors) {
-        for (column, count) in bins.iter().enumerate() {
-            let share = *count as f32 / peak;
-            let height = rect.height() * if app.session.view2d.histogram_sqrt { share.sqrt() } else { share };
-            let left = rect.left() + column as f32 * column_width;
-            painter.rect_filled(Rect::from_min_max(pos2(left, rect.bottom() - height), pos2(left + column_width, rect.bottom())), 0.0, *color);
-        }
-    }
-
-    if let Some([low, high]) = app.session.view2d.histogram_selection {
-        let selection = Rect::from_min_max(pos2(x_of(low), rect.top()), pos2(x_of(high), rect.bottom()));
-        painter.rect_filled(selection, 0.0, tokens.accent.gamma_multiply(0.18));
-        for x in [selection.left(), selection.right()] {
-            painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, tokens.accent));
-        }
-    }
-}
-
-/// Diagonal lines over a part of the range no pixel uses
-fn hatch(painter: &Painter, area: Rect, color: Color32) {
-    if area.width() < 1.0 {
-        return;
-    }
-
-    let painter = painter.with_clip_rect(area.intersect(painter.clip_rect()));
-    let mut start = area.left() - area.height();
-    while start < area.right() {
-        painter.line_segment([pos2(start, area.bottom()), pos2(start + area.height(), area.top())], Stroke::new(1.0, color));
-        start += HATCH_SPACING;
-    }
-}
-
-/// The channel choice, what the image and the selection hold, the bit depth and the scale
-fn statistics(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, histogram: &Histogram, channel: HistogramChannel) {
-    let tokens = Tokens::get(ui.ctx());
-    ui.spacing_mut().item_spacing.y = 2.0;
-
-    let channels: &[HistogramChannel] = if shown.image.is_gray() { &[HistogramChannel::Luminance] } else { &HistogramChannel::ALL };
-    let combo = egui::ComboBox::from_id_salt("view2d-histogram-channel").width(STATISTICS_WIDTH - 12.0).selected_text(tr(channel.label())).show_ui(ui, |ui| {
-        for choice in channels {
-            if ui.selectable_label(*choice == channel, tr(choice.label())).clicked() {
-                app.run("view.2d", json!({"histogramChannel": choice.id()}));
-            }
-        }
-    });
-    crate::widgets::name(&combo.response, egui::Role::ComboBox, "Histogram channel");
-
-    let bits = if app.session.view2d.histogram_bits == 0 { shown.histogram_bits() } else { app.session.view2d.histogram_bits };
+/// What the image and the selection hold, as label and value rows
+fn statistics(ui: &mut Ui, histogram: &Histogram, selection: Option<[f32; 2]>, bits: u32) {
     let range = |low: f32, high: f32| format!("{}; {}", level(low, bits), level(high, bits));
-    let selection = app.session.view2d.histogram_selection;
     let selected = selection.map(|range| histogram.selected(range));
     let share = selected.map_or(0.0, |selected| selected.pixels as f64 * 100.0 / histogram.pixels.max(1) as f64);
     let lines = [
@@ -153,31 +138,66 @@ fn statistics(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, histogram:
         (tr("Range"), range(0.0, 1.0)),
         (tr("Used range"), range(histogram.used[0], histogram.used[1])),
     ];
-    egui::Grid::new("view2d-histogram-statistics").num_columns(2).spacing([8.0, 1.0]).min_row_height(0.0).show(ui, |ui| {
-        for (label, value) in lines {
-            ui.label(RichText::new(format!("{label}:")).size(TEXT_SIZE).color(tokens.text_dim));
-            ui.label(RichText::new(value).size(TEXT_SIZE).color(tokens.text));
-            ui.end_row();
-        }
-    });
-
-    ui.horizontal(|ui| {
-        let depth = egui::ComboBox::from_id_salt("view2d-histogram-bits").width(64.0).selected_text(bits_label(bits)).show_ui(ui, |ui| {
-            for choice in [8, 16, 32] {
-                if ui.selectable_label(choice == bits, bits_label(choice)).clicked() {
-                    app.run("view.2d", json!({"histogramBits": choice}));
-                }
-            }
-        });
-        crate::widgets::name(&depth.response, egui::Role::ComboBox, "Histogram bit depth");
-
-        let sqrt = app.session.view2d.histogram_sqrt;
-        if crate::widgets::chip(ui, tr("Sqrt"), sqrt).on_hover_text(tr("Plot the square root of the counts, so small counts stay visible")).clicked() {
-            app.run("view.2d", json!({"histogramSqrt": !sqrt}));
+    Grid::new(&[ColumnWidth::Content, ColumnWidth::Content]).show(ui, |ui, _| {
+        for (label, value) in &lines {
+            Text::new(trf("{label}:", &[("label", label)])).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+            Text::new(value.clone()).role(TypeRole::Caption).show(ui);
         }
     });
 }
 
 fn bits_label(bits: u32) -> String {
     format!("{bits} {}", tr("bits"))
+}
+
+#[cfg(test)]
+mod gated_plane;
+
+#[cfg(test)]
+mod tests {
+    use super::gated_plane::GatedPlane;
+    use super::*;
+    use std::sync::Arc;
+
+    use materialcraft_engine::core::{NodeId, OutputFormat};
+    use materialcraft_engine::image::Kind;
+    use materialcraft_engine::nodes::atomic::MaterialImage;
+
+    use crate::view2d::shown_image::ShownImage;
+
+    fn device_shown(plane: Arc<GatedPlane>, key: u64) -> (Arc<MaterialImage>, Shown) {
+        let image = Arc::new(MaterialImage::new([4, 4], Kind::Gray, OutputFormat::F32, plane, || None));
+        let shown = Shown {
+            node: NodeId(0),
+            image: ShownImage::Device(Arc::clone(&image)),
+            size: [4; 2],
+            key,
+            levels: None,
+            bits: "32",
+            refining_to: None,
+            draft: false,
+        };
+        (image, shown)
+    }
+
+    #[test]
+    fn the_histogram_of_a_device_image_waits_for_its_pixels_instead_of_counting_none() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let ctx = egui::Context::default();
+        let plane = Arc::new(GatedPlane::default());
+        let (image, shown) = device_shown(Arc::clone(&plane), 1);
+
+        let gate = plane.gate.lock().unwrap();
+        assert!(counted(&mut app, &ctx, &shown, HistogramChannel::Luminance).is_none(), "an empty count while the pixels are on their way");
+        assert!(!shown.image.unreadable());
+        drop(gate);
+
+        // Wait for the readback already requested by the panel
+        image.host();
+        assert_eq!(counted(&mut app, &ctx, &shown, HistogramChannel::Luminance).map(|histogram| histogram.pixels), Some(16));
+
+        let (lost, shown) = device_shown(Arc::new(GatedPlane { lost: true, ..GatedPlane::default() }), 2);
+        assert!(lost.host().is_none());
+        assert!(counted(&mut app, &ctx, &shown, HistogramChannel::Luminance).is_none() && shown.image.unreadable(), "a lost readback is not pending");
+    }
 }

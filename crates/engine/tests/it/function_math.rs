@@ -34,7 +34,7 @@ fn assert_outputs(session: &mut Session, radius: f32) {
 #[test]
 fn math_primitives_cook_in_processors_and_parameter_functions_and_round_trip() {
     let mut session = new_session();
-    session.preview_size = Some(32);
+    session.graph_mut().unwrap().size = [5; 2];
     execute(&mut session, "graph.exposed.add", &json!({"id": "power", "default": {"t": "float", "v": -2.0}})).unwrap();
     let function = math_function();
     for definition in ["value_processor", "pixel_processor", "uniform"] {
@@ -55,6 +55,6 @@ fn math_primitives_cook_in_processors_and_parameter_functions_and_round_trip() {
     let report = sbs::read_sbs(&sbs::write_sbs(&session.pkg).unwrap(), "math.sbs", &|_| None).unwrap();
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let mut reopened = Session::new(report.pkg);
-    reopened.preview_size = Some(32);
+    reopened.graph_mut().unwrap().size = [5; 2];
     assert_outputs(&mut reopened, 0.5);
 }
