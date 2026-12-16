@@ -305,7 +305,8 @@ fn the_port_checks_refuse_before_any_file_is_written() {
     let out = dir.join("out.sbs");
     let out = out.to_str().unwrap();
     assert!(usage_error(&["new", "bogus", out]).contains("is not a template"));
-    assert!(usage_error(&["export", a, "dir", "--displacement-scale", "2"]).contains("MaterialX"));
+    // clap requires --profile for the scale; with a named profile that isn't materialx, the scale is refused
+    assert!(usage_error(&["export", a, "dir", "--profile", "maps", "--displacement-scale", "2"]).contains("MaterialX"));
     assert!(usage_error(&["mcp", "--when-closed", "later"]).contains("launch, headless or error"));
     assert!(usage_error(&["mcp", "--headless", "--when-closed", "error"]).contains("--when-closed"));
     assert!(usage_error(&["mcp", "--bridge", "9878", "--when-closed", "error"]).contains("--when-closed"));
