@@ -15,6 +15,9 @@ pub(crate) enum CliError {
     NotUnicode(PathBuf),
     #[error("{}: {source}", path.display())]
     File { path: PathBuf, source: std::io::Error },
+    /// A result the command could not write, other than to a closed pipe
+    #[error("cannot write the result: {0}")]
+    Output(std::io::Error),
     #[error("script: {0}")]
     Script(serde_json::Error),
     #[error("the batch stopped at an error")]

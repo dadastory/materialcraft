@@ -711,7 +711,8 @@ and no arguments print the help on stderr and exit 2. The listings (`info`, `com
 print JSON because agents read them; there is no `--json` flag to ask for it.
 
 - **Environment.** Two variables. `MATERIALCRAFT_CONTROL_TOKEN` is the token of `mcp --bridge` when `--token` is
-  not given; the flag wins, an empty or blank variable counts as unset, and `--help` never shows its value.
+  not given; the flag wins, an empty or blank variable counts as unset, a variable that isn't a valid token is refused
+  with exit 2 that names it (never its value), and `--help` never shows its value.
   `MATERIALCRAFT_COMPUTE` picks the cooking device of one command: `cpu` (the default for a single command), `auto`
   or `gpu` (eligible GPU filters). Batches and servers select GPU filters themselves. No variable grants file access
   (roots come from `--read-root`/`--write-root`) or replaces a file. The app's own `MATERIALCRAFT_NO_PREFS` is a
@@ -728,7 +729,10 @@ print JSON because agents read them; there is no `--json` flag to ask for it.
 - **Packages.** The Linux packages (deb, rpm, tar.gz) and the FreeBSD package install `materialcraft-cli`'s man pages
   and its bash, zsh and fish completions. The Nightly builds rename the CLI (`materialcraft-nightly-cli`) and ship
   none; macOS and Windows are outside RFC-0018's scope.
-- **Paths.** The engine's commands take paths as JSON text, so a path that isn't valid Unicode is refused by name
-  for them (`run` and `batch`); `render`'s output path is written as given. This is an unmet rule of RFC-0018: its
-  paths must stay usable through execution, and the JSON protocol can't carry them.
+- **Views.** `render` is the 3D view unless `--view 2d` is given. `--node` is for the 2D view; the scene, camera,
+  `--tiling`, `--hq` and `--displacement` are for the 3D view. A flag used with the other view is refused with exit 2.
+- **Paths.** The engine's commands take paths as JSON text, so an input or saved path that isn't valid Unicode is
+  refused by name by the commands that open a package or write through the engine (`info`, `publish`, `run`, `batch`,
+  `new`, `cook`, `export` and `render`'s input). `render`'s output path and `batch`'s script are used as given. This is
+  an unmet rule of RFC-0018: its paths must stay usable through execution, and the JSON protocol can't carry them.
 - **Not yet.** The ast-grep scan of RFC-0018 section 3 is not switched on.

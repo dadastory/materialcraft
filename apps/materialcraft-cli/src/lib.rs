@@ -74,9 +74,14 @@ where
     let cli = match parse(&args) {
         Ok(cli) => cli,
         Err(e) => {
-            let to: &mut dyn Write = if e.use_stderr() { err } else { out };
-            let _ = write!(to, "{}", e.render());
-            return e.exit_code();
+            let written = if e.use_stderr() { write!(&mut *err, "{}", e.render()) } else { write!(&mut *out, "{}", e.render()) };
+            return match written {
+                Err(write_error) if write_error.kind() != std::io::ErrorKind::BrokenPipe => {
+                    outln!(err, "error: {}", CliError::Output(write_error));
+                    1
+                }
+                _ => e.exit_code(),
+            };
         }
     };
     match dispatch(cli.command, out, err) {
@@ -120,8 +125,17 @@ fn open(input: &Path, batch: bool) -> Result<Headless, CliError> {
     Ok(h)
 }
 
-fn print(out: &mut dyn Write, v: &Value) {
-    outln!(out, "{}", serde_json::to_string_pretty(v).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}")));
+/// Writes a result line. A closed pipe drops the rest of the output without failing; any other
+/// write error fails the command, since its result never reached the reader.
+fn result_line(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
+    match writeln!(out, "{text}") {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(CliError::Output(e)),
+        _ => Ok(()),
+    }
+}
+
+fn print(out: &mut dyn Write, v: &Value) -> Result<(), CliError> {
+    result_line(out, &serde_json::to_string_pretty(v).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}")))
 }
 
 /// Open `--graph` and apply every `--set <input>=<value>` (the value is JSON, else a string)
@@ -143,24 +157,24 @@ fn published(path: &Path) -> bool {
 fn info(a: &InfoArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
     let report = if published(&a.input) { h.command_run("material.info", Value::Null)? } else { h.inspect() };
-    print(out, &report);
+    print(out, &report)?;
     Ok(())
 }
 
 fn commands(a: &CommandsArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    print(out, &open(Path::new("sample"), false)?.command_list(a.filter.as_deref()));
+    print(out, &open(Path::new("sample"), false)?.command_list(a.filter.as_deref()))?;
     Ok(())
 }
 
 fn nodes(a: &NodesArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(Path::new("sample"), false)?;
-    print(out, &h.command_run("library.list", json!({"filter": a.filter, "category": a.category}))?);
+    print(out, &h.command_run("library.list", json!({"filter": a.filter, "category": a.category}))?)?;
     Ok(())
 }
 
 fn run_command(a: &RunArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
-    print(out, &h.command_run(&a.id, a.params.clone().unwrap_or(Value::Null))?);
+    print(out, &h.command_run(&a.id, a.params.clone().unwrap_or(Value::Null))?)?;
     if let Some(path) = &a.output {
         h.save(Some(unicode(path)?))?;
     }
@@ -180,7 +194,7 @@ fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     };
     let mut h = open(Path::new(input), true)?;
     let report = h.batch(&steps);
-    print(out, &report);
+    print(out, &report)?;
     if !report["failed"].is_null() {
         return Err(CliError::BatchStopped);
     }
@@ -195,13 +209,13 @@ fn new(a: &NewArgs, out: &mut dyn Write) -> Result<(), CliError> {
     h.command_run("file.newPackage", json!({"name": a.name.as_deref().unwrap_or("Untitled package")}))?;
     h.command_run("file.new", json!({"template": a.template, "size": a.size.unwrap_or(1024), "name": a.name}))?;
     h.command_run("graph.delete", json!({"graph": 0}))?;
-    print(out, &h.save(Some(unicode(&a.output)?))?);
+    print(out, &h.save(Some(unicode(&a.output)?))?)?;
     Ok(())
 }
 
 fn publish(a: &PublishArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
-    print(out, &h.export_material(&json!({"path": unicode(&a.output)?, "graph": a.graph.value()}))?);
+    print(out, &h.export_material(&json!({"path": unicode(&a.output)?, "graph": a.graph.value()}))?)?;
     Ok(())
 }
 
@@ -220,10 +234,10 @@ fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
         if a.full {
             return Err(CliError::FullNeedsGraph);
         }
-        print(out, &h.command_run("material.cook", cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref()))?);
+        print(out, &h.command_run("material.cook", cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref()))?)?;
     } else {
         select_graph(&mut h, &a.graph, &a.set)?;
-        print(out, &h.command_run("graph.cook", json!({"full": a.full}))?);
+        print(out, &h.command_run("graph.cook", json!({"full": a.full}))?)?;
     }
     Ok(())
 }
@@ -242,7 +256,7 @@ fn export(a: &ExportArgs, out: &mut dyn Write) -> Result<(), CliError> {
     if let Some(scale) = a.displacement_scale.and_then(serde_json::Number::from_f64) {
         p["displacementScale"] = scale.into();
     }
-    print(out, &h.export(&p)?);
+    print(out, &h.export(&p)?)?;
     Ok(())
 }
 
@@ -265,7 +279,7 @@ fn render(a: &RenderArgs, out: &mut dyn Write) -> Result<(), CliError> {
     };
     let rendered = h.render_png(&options)?;
     materialcraft_engine::formats::write_atomic(&a.output, &rendered.png).map_err(|source| CliError::Write { path: a.output.clone(), source })?;
-    print(out, &json!({"path": a.output.to_string_lossy(), "width": rendered.width, "height": rendered.height}));
+    print(out, &json!({"path": a.output.to_string_lossy(), "width": rendered.width, "height": rendered.height}))?;
     Ok(())
 }
 

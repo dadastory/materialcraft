@@ -109,6 +109,8 @@ fn bad_values_conflicts_and_missing_arguments_are_refused_before_any_file_is_wri
         (vec!["export", "sample", o, "--profile", "maps", "--format", "png"], "cannot be used with"),
         (vec!["export", "sample", o, "--profile", "materialx", "--displacement-scale", "NaN"], "displacement-scale"),
         (vec!["export", "sample", o, "--displacement-scale", "2"], "--profile"),
+        (vec!["export", "sample", o, "--profile", "materialx", "--displacement-scale=1e100"], "displacement-scale"),
+        (vec!["export", "sample", o, "--profile", "materialx", "--displacement-scale=-1"], "displacement-scale"),
         (vec!["export", "sample", o, "--out", o], "cannot be used with"),
         (vec!["export", "sample"], "required"),
         (vec!["export", "sample", o, "--graph", "1", "--graph-path", "1"], "cannot be used with"),
@@ -120,7 +122,9 @@ fn bad_values_conflicts_and_missing_arguments_are_refused_before_any_file_is_wri
         (vec!["render", "sample", o, "--view", "4d"], "--view"),
         (vec!["render", "sample", o, "--scene", "nope"], "is not a scene"),
         (vec!["render", "sample", o, "--yaw", "NaN"], "--yaw"),
-        (vec!["render", "sample", o, "--displacement", "0.1"], "--hq"),
+        (vec!["render", "sample", o, "--node", "999999"], "--view 2d"),
+        (vec!["render", "sample", o, "--view", "2d", "--yaw", "5"], "3D view"),
+        (vec!["render", "sample", o, "--view", "2d", "--hq"], "3D view"),
         (vec!["run", "sample", "graph.cook", "{not json"], "not JSON"),
         (vec!["mcp", "--token", "abcdefghijklmnop"], "--bridge"),
         (vec!["mcp", "--bridge", "9878", "--read-root", o], "headless server"),
@@ -195,13 +199,9 @@ fn an_output_that_would_replace_an_input_is_refused_without_in_place() {
     // Without its extension, `-o` names the same file: the engine appends `.sbs` (`package_path`)
     let stem = dir.join("a");
     let stem = stem.to_str().unwrap();
-    for args in [
-        vec!["run", a, "graph.cook", "-o", a],
-        vec!["run", a, "graph.cook", "-o", again],
-        vec!["run", a, "graph.cook", "-o", stem],
-        vec!["publish", a, a, "--graph", "0"],
-        vec!["render", a, again],
-    ] {
+    for args in
+        [vec!["run", a, "graph.cook", "-o", a], vec!["run", a, "graph.cook", "-o", again], vec!["run", a, "graph.cook", "-o", stem], vec!["render", a, again]]
+    {
         let message = usage_error(&args);
         assert!(message.contains("would replace"), "{args:?}: {message}");
     }
@@ -213,6 +213,28 @@ fn an_output_that_would_replace_an_input_is_refused_without_in_place() {
     assert!(usage_error(&["run", a, "graph.cook", "-o", elsewhere.to_str().unwrap(), "--in-place"]).contains("--in-place"));
     usage_error(&["run", a, "graph.cook", "--in-place"]);
     assert!(!elsewhere.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `publish` writes `<OUT>.mcmat`: `a.sbs` published as `a.sbs` is a separate file, while a suffix-less
+/// name for the published input replaces it.
+#[test]
+fn publish_compares_the_file_it_writes_with_its_input() {
+    let dir = workdir("publish-destination");
+    let source = package(&dir, "a.sbs");
+    let a = source.to_str().unwrap();
+    let got = invoke(["publish", a, a, "--graph", "Oak"]);
+    assert_eq!(got.code, 0, "{}", got.err);
+    assert!(dir.join("a.sbs.mcmat").exists());
+    let mcmat = dir.join("oak.mcmat");
+    let got = invoke(["publish", a, mcmat.to_str().unwrap(), "--graph", "Oak"]);
+    assert_eq!(got.code, 0, "{}", got.err);
+    let before = std::fs::read(&mcmat).unwrap();
+    let stem = dir.join("oak");
+    let stem = stem.to_str().unwrap();
+    let message = usage_error(&["publish", mcmat.to_str().unwrap(), stem, "--graph", "Oak"]);
+    assert!(message.contains("would replace"), "{message}");
+    assert_eq!(std::fs::read(&mcmat).unwrap(), before, "a refused publish changes nothing");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -328,5 +350,62 @@ fn export_format_accepts_a_leading_dot_and_any_case() {
     assert_eq!(got.code, 0, "{}", got.err);
     let wrote_png = std::fs::read_dir(&folder).unwrap().any(|e| e.unwrap().path().extension().is_some_and(|x| x.eq_ignore_ascii_case("png")));
     assert!(wrote_png, "a png is written for --format .PNG");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A result that cannot be written fails the command, unlike a closed pipe.
+#[test]
+fn a_result_that_cannot_be_written_fails_the_command() {
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::Other.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut err = Vec::new();
+    assert_eq!(materialcraft_cli::run(["commands"], &mut Full, &mut err), 1);
+    assert!(String::from_utf8_lossy(&err).starts_with("error: cannot write the result"), "{}", String::from_utf8_lossy(&err));
+    let mut err = Vec::new();
+    assert_eq!(materialcraft_cli::run(["--help"], &mut Full, &mut err), 1);
+    assert!(String::from_utf8_lossy(&err).starts_with("error: cannot write the result"), "{}", String::from_utf8_lossy(&err));
+}
+
+/// `--displacement` scales the 3D relief with or without `--hq`, since each render uses it.
+#[test]
+fn displacement_renders_with_and_without_hq() {
+    let dir = workdir("displacement");
+    for (name, hq) in [("plain.png", None), ("hq.png", Some("--hq"))] {
+        let png = dir.join(name);
+        let mut args = vec!["render", "sample", png.to_str().unwrap(), "--size", "16x16", "--displacement", "0.1"];
+        args.extend(hq);
+        let got = invoke(&args);
+        assert_eq!(got.code, 0, "{name}: {}", got.err);
+        assert!(png.exists(), "{name}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `--node` is the 2D view's output: with `--view 2d` it is accepted, and it is not a usage error in any case.
+#[test]
+fn a_node_renders_with_the_2d_view() {
+    let dir = workdir("node-2d");
+    let png = dir.join("node.png");
+    let got = invoke(["render", "sample", png.to_str().unwrap(), "--view", "2d", "--node", "0"]);
+    assert_ne!(got.code, 2, "{}", got.err);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A MaterialX displacement scale of zero, or any positive value the engine's f32 holds, is not a usage error.
+#[test]
+fn a_displacement_scale_in_range_is_accepted() {
+    let dir = workdir("scale");
+    let source = package(&dir, "a.sbs");
+    let folder = dir.join("out");
+    let got =
+        invoke([OsString::from("export"), source.into(), folder.into(), "--profile".into(), "materialx".into(), "--displacement-scale".into(), "0".into()]);
+    assert_ne!(got.code, 2, "{}", got.err);
     std::fs::remove_dir_all(dir).unwrap();
 }

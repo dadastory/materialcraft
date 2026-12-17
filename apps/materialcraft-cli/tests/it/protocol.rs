@@ -11,10 +11,12 @@ fn binary() -> Command {
     command
 }
 
-/// A port nothing listens on, with no token file (a server on a port with one would replace it).
+/// A port nothing listens on, with no token file (a server on a port with one would replace it). The
+/// listener stays bound while the port is checked.
 fn free_port() -> String {
     loop {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
         if !materialcraft_automation::security::token_file(port).exists() {
             return port.to_string();
         }
@@ -81,9 +83,14 @@ fn the_control_token_variable_is_a_fallback_the_flag_wins_and_an_empty_one_is_un
     let err = String::from_utf8_lossy(&bridge(Some("short"), Some(secret)).stderr).into_owned();
     assert!(err.contains("control token must be 16 to 1024"), "{err}");
     assert!(!err.contains(secret) && !err.contains("short\n"), "{err}");
-    // A bad value in the variable is refused too, and its value stays out of the message.
-    let err = String::from_utf8_lossy(&bridge(None, Some("bad token")).stderr).into_owned();
-    assert!(err.contains("control token must be 16 to 1024") && !err.contains("bad token"), "{err}");
+    // A bad value in the variable is a usage error (exit 2) that names the variable, and its value stays out of the message.
+    let output = bridge(None, Some("bad token"));
+    let err = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(2), "{err}");
+    assert!(err.contains("MATERIALCRAFT_CONTROL_TOKEN is not a control token") && !err.contains("bad token"), "{err}");
+    // A valid flag token overrides an invalid variable, so the variable is not the one refused.
+    let err = String::from_utf8_lossy(&bridge(Some(secret), Some("bad token")).stderr).into_owned();
+    assert!(!err.contains("MATERIALCRAFT_CONTROL_TOKEN is not a control token") && !err.contains("bad token"), "{err}");
 }
 
 #[test]
@@ -99,9 +106,11 @@ fn a_variable_alone_grants_no_file_access() {
     let mut child =
         binary().arg("serve").env("MATERIALCRAFT_CONTROL_TOKEN", "env-token-0123456789-secret").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    writeln!(stdin, r#"{{"id":1,"method":"engine.execute","params":{{"command":"file.open","params":{{"path":"x.sbs"}}}}}}"#).unwrap();
+    writeln!(stdin, r#"{{"id":1,"method":"package.open","params":{{"path":"x.sbs"}}}}"#).unwrap();
     drop(stdin);
     let output = child.wait_with_output().unwrap();
     let reply: serde_json::Value = serde_json::from_str(String::from_utf8(output.stdout).unwrap().lines().next().unwrap()).unwrap();
+    // Refused for file access itself, not for an unknown method or a missing file
     assert_eq!(reply["ok"], false, "{reply}");
+    assert!(reply["error"].as_str().is_some_and(|error| error.contains("file access is not granted")), "{reply}");
 }

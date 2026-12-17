@@ -31,7 +31,7 @@ pub fn token_file(port: u16) -> PathBuf {
 
 /// The headless server and its clients accept any token of 16 to 1024 printable ASCII characters; generated ones are
 /// 64 hex. The desktop app's control channel takes only 64 hexadecimal digits (`apps/materialcraft/src/control_server.rs`).
-fn validate_token(t: &str) -> Result<(), AutomationError> {
+pub fn validate_token(t: &str) -> Result<(), AutomationError> {
     if (16..=1024).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic()) {
         Ok(())
     } else {

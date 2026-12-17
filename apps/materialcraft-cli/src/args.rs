@@ -8,6 +8,7 @@ use std::str::FromStr;
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, FromArgMatches, Parser, Subcommand, ValueEnum};
 use materialcraft_automation::agents::WhenAppClosed;
+use materialcraft_automation::security::{TOKEN_ENV, validate_token};
 use serde_json::{Value, json};
 
 /// The end of the top-level `--help`: how single commands and batches cook, then the exit status.
@@ -380,8 +381,8 @@ pub(crate) struct ExportArgs {
     /// The convention of the input's normal map
     #[arg(long, value_enum, requires = "profile")]
     pub(crate) normal_format: Option<NormalFormat>,
-    /// Scales signed MaterialX displacement (1)
-    #[arg(long, value_name = "UNITS", requires = "profile", value_parser = finite)]
+    /// Scales MaterialX displacement (1)
+    #[arg(long, value_name = "UNITS", requires = "profile", value_parser = displacement_scale)]
     pub(crate) displacement_scale: Option<f64>,
 }
 
@@ -404,11 +405,18 @@ fn depth(s: &str) -> Result<u32, BadDepth> {
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
-#[error("`{0}` is not a finite number")]
-pub(crate) struct NotFinite(String);
+#[error("`{0}` is not a displacement scale: zero or more, and finite as f32")]
+pub(crate) struct BadDisplacementScale(String);
 
-fn finite(s: &str) -> Result<f64, NotFinite> {
-    s.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| NotFinite(s.to_string()))
+/// `--displacement-scale`: the engine's test, made on the `f32` it converts to.
+fn displacement_scale(s: &str) -> Result<f64, BadDisplacementScale> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|n| {
+            let scale = *n as f32;
+            scale.is_finite() && scale >= 0.0
+        })
+        .ok_or_else(|| BadDisplacementScale(s.to_string()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -466,8 +474,8 @@ pub(crate) struct RenderArgs {
     /// 3D: a beauty render with a finer mesh, ambient occlusion and a key light
     #[arg(long)]
     pub(crate) hq: bool,
-    /// 3D, with --hq: displacement depth in scene radii (0.04)
-    #[arg(long, value_name = "RADII", requires = "hq", value_parser = finite32)]
+    /// 3D: displacement depth in scene radii (0.04)
+    #[arg(long, value_name = "RADII", value_parser = finite32)]
     pub(crate) displacement: Option<f32>,
 }
 
@@ -551,6 +559,12 @@ pub(crate) enum UsageError {
     HeadlessRootsMissing,
     #[error("--displacement-scale scales MaterialX displacement: pass --profile materialx with it")]
     DisplacementNeedsMaterialx,
+    #[error("--node is for the 2D view: pass --view 2d")]
+    NodeNeedsTwoD,
+    #[error("{flag} is for the 3D view, and --view 2d renders one node's output")]
+    ThreeDFlag { flag: &'static str },
+    #[error("MATERIALCRAFT_CONTROL_TOKEN is not a control token of 16 to 1024 printable ASCII characters: fix the variable or pass --token")]
+    EnvironmentToken,
 }
 
 impl UsageError {
@@ -584,6 +598,38 @@ fn published_path(text: &str) -> String {
     if text.to_ascii_lowercase().ends_with(".mcmat") { text.to_string() } else { format!("{text}.mcmat") }
 }
 
+/// `render`'s flags follow its view, the 3D one by default: `--node` is the 2D view's, and the
+/// scene, camera and mesh options are the 3D view's.
+fn render_view(a: &RenderArgs) -> Result<(), UsageError> {
+    if a.view != Some(View::TwoD) {
+        return if a.node.is_some() { Err(UsageError::NodeNeedsTwoD) } else { Ok(()) };
+    }
+    let three_d = [
+        ("--scene", a.scene.is_some()),
+        ("--yaw", a.yaw.is_some()),
+        ("--pitch", a.pitch.is_some()),
+        ("--tiling", a.tiling.is_some()),
+        ("--hq", a.hq),
+        ("--displacement", a.displacement.is_some()),
+    ];
+    match three_d.iter().find(|(_, given)| *given) {
+        Some(&(flag, _)) => Err(UsageError::ThreeDFlag { flag }),
+        None => Ok(()),
+    }
+}
+
+/// `--bridge` reads `MATERIALCRAFT_CONTROL_TOKEN` when `--token` is not given, and refuses a value
+/// that is not a token before any server setup. The message names the variable, never its value.
+fn environment_token(token: Option<&str>) -> Result<(), UsageError> {
+    if token.is_some_and(|t| !t.trim().is_empty()) {
+        return Ok(());
+    }
+    match std::env::var(TOKEN_ENV) {
+        Ok(value) if !value.trim().is_empty() && validate_token(value.trim()).is_err() => Err(UsageError::EnvironmentToken),
+        _ => Ok(()),
+    }
+}
+
 impl Command {
     /// The checks clap can't express: what would replace what, and flags the mode doesn't use.
     fn check(&self) -> Result<(), (&'static str, UsageError)> {
@@ -597,17 +643,18 @@ impl Command {
                 }
                 _ => Ok(()),
             },
-            Command::Publish(a) => would_replace("<OUT.MCMAT>", "<PROJECT>", &a.output, &a.input, false)
-                .and_then(|()| would_replace("<OUT.MCMAT>", "<PROJECT>", &destination(&a.output, published_path), &a.input, false))
-                .map_err(|e| ("publish", e)),
+            // The file the engine writes is compared with the input: `publish a.sbs a.sbs` writes `a.sbs.mcmat`
+            Command::Publish(a) => {
+                would_replace("<OUT.MCMAT>", "<PROJECT>", &destination(&a.output, published_path), &a.input, false).map_err(|e| ("publish", e))
+            }
             Command::Export(a) if a.displacement_scale.is_some() && a.profile != Some(Profile::Materialx) => {
                 Err(("export", UsageError::DisplacementNeedsMaterialx))
             }
-            Command::Render(a) => would_replace("<OUT.PNG>", "<INPUT>", &a.output, &a.input, false).map_err(|e| ("render", e)),
+            Command::Render(a) => would_replace("<OUT.PNG>", "<INPUT>", &a.output, &a.input, false).and_then(|()| render_view(a)).map_err(|e| ("render", e)),
             Command::Mcp(a) if a.bridge.is_some() => match (&a.roots.read_root, &a.roots.write_root) {
                 (Some(_), _) => Err(("mcp", UsageError::RootsWithBridge { flag: "--read-root" })),
                 (_, Some(_)) => Err(("mcp", UsageError::RootsWithBridge { flag: "--write-root" })),
-                _ => Ok(()),
+                _ => environment_token(a.token.as_deref()).map_err(|e| ("mcp", e)),
             },
             // A headless server refuses to start without both folders, before anything is served
             Command::Mcp(a) if a.headless && (a.roots.read_root.is_none() || a.roots.write_root.is_none()) => Err(("mcp", UsageError::HeadlessRootsMissing)),
