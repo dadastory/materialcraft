@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use args::{
     Assignment, BatchArgs, Cli, Command, CommandsArgs, CookArgs, ExportArgs, GraphArgs, InfoArgs, McpArgs, NewArgs, NodesArgs, PublishArgs, RenderArgs,
-    RootArgs, RunArgs, ServeArgs, parse,
+    RootArgs, RunArgs, ServeArgs, parse, published,
 };
 use error::{CliError, unicode};
 
@@ -150,10 +150,6 @@ fn select_graph(h: &mut Headless, graph: &GraphArgs, set: &[Assignment]) -> Resu
     Ok(())
 }
 
-fn published(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mcmat"))
-}
-
 fn info(a: &InfoArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
     let report = if published(&a.input) { h.command_run("material.info", Value::Null)? } else { h.inspect() };
@@ -229,11 +225,8 @@ fn cook_parameters(graph: &GraphArgs, set: &[Assignment], inputs: &[Assignment],
 
 fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
+    // A material (`--full` with it is refused by the parser) cooks at its own size
     if published(&a.input) || a.size.is_some() || !a.inputs.is_empty() || a.preset.is_some() {
-        // `material.cook` cooks at its own size: `--full` would be ignored, so it is refused instead
-        if a.full {
-            return Err(CliError::FullNeedsGraph);
-        }
         print(out, &h.command_run("material.cook", cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref()))?)?;
     } else {
         select_graph(&mut h, &a.graph, &a.set)?;

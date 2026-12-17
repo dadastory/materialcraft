@@ -318,7 +318,7 @@ fn a_closed_stdout_is_not_an_error() {
 
 /// The checks added with the clap port: a template the engine doesn't make, a displacement scale
 /// without MaterialX, `--when-closed` with a window it can't use, and `--full` on a material.
-/// Each is refused before anything is written, except the `cook --full` refusal, which is a command failure.
+/// Each is refused before anything is written, and each exits 2 as a usage error.
 #[test]
 fn the_port_checks_refuse_before_any_file_is_written() {
     let dir = workdir("port-checks");
@@ -332,9 +332,9 @@ fn the_port_checks_refuse_before_any_file_is_written() {
     assert!(usage_error(&["mcp", "--when-closed", "later"]).contains("launch, headless or error"));
     assert!(usage_error(&["mcp", "--headless", "--when-closed", "error"]).contains("--when-closed"));
     assert!(usage_error(&["mcp", "--bridge", "9878", "--when-closed", "error"]).contains("--when-closed"));
-    let got = invoke(["cook", a, "--full", "--size", "16"]);
-    assert_eq!(got.code, 1, "{}", got.err);
-    assert!(got.err.contains("--full applies to a graph cook"), "{}", got.err);
+    assert!(usage_error(&["cook", a, "--full", "--size", "16"]).contains("--full applies to a graph cook"));
+    // Refused by the parser: a material that doesn't exist is not read, so the usage error is the one reported
+    assert!(usage_error(&["cook", "missing.mcmat", "--full"]).contains("--full applies to a graph cook"));
     assert!(!dir.join("out.sbs").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

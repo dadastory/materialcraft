@@ -565,6 +565,9 @@ pub(crate) enum UsageError {
     ThreeDFlag { flag: &'static str },
     #[error("MATERIALCRAFT_CONTROL_TOKEN is not a control token of 16 to 1024 printable ASCII characters: fix the variable or pass --token")]
     EnvironmentToken,
+    /// `--full` cooks a graph at full size; a material (a `.mcmat`, or `--size`, `--input`, `--preset`) cooks at its own size
+    #[error("--full applies to a graph cook: a material cooks at --size, or at its published size")]
+    FullNeedsGraph,
 }
 
 impl UsageError {
@@ -630,10 +633,19 @@ fn environment_token(token: Option<&str>) -> Result<(), UsageError> {
     }
 }
 
+/// Whether a path names a `.mcmat` material, which `cook` and `info` read as a published material.
+pub(crate) fn published(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mcmat"))
+}
+
 impl Command {
     /// The checks clap can't express: what would replace what, and flags the mode doesn't use.
     fn check(&self) -> Result<(), (&'static str, UsageError)> {
         match self {
+            // A material cooks at its own size, so `--full` would be ignored: it is refused before the package opens
+            Command::Cook(a) if a.full && (published(&a.input) || a.size.is_some() || !a.inputs.is_empty() || a.preset.is_some()) => {
+                Err(("cook", UsageError::FullNeedsGraph))
+            }
             Command::Run(a) => match (&a.output, a.in_place) {
                 (Some(out), false) => {
                     would_replace("-o", "<INPUT>", &destination(out, materialcraft_engine::file_cmds::package_path), &a.input, true).map_err(|e| ("run", e))

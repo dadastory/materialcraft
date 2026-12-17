@@ -29,9 +29,6 @@ pub(crate) enum CliError {
     /// `--when-closed` decides what happens while MaterialCraft is closed; a session without the window never asks
     #[error("--when-closed decides what happens while MaterialCraft is closed, and this session works without a window (--headless, or no settings folder)")]
     WhenClosedWithoutWindow,
-    /// `--full` cooks a graph at full size; a material (a `.mcmat`, or `--size`, `--input`, `--preset`) cooks at its own size
-    #[error("--full applies to a graph cook: a material cooks at --size, or at its published size")]
-    FullNeedsGraph,
     /// Plain `mcp` without the window needs both folders, as `--headless` does
     #[error("headless MCP requires both --automation-read-root and --automation-write-root")]
     HeadlessRootsMissing,

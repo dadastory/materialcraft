@@ -731,6 +731,8 @@ print JSON because agents read them; there is no `--json` flag to ask for it.
   none; macOS and Windows are outside RFC-0018's scope.
 - **Views.** `render` is the 3D view unless `--view 2d` is given. `--node` is for the 2D view; the scene, camera,
   `--tiling`, `--hq` and `--displacement` are for the 3D view. A flag used with the other view is refused with exit 2.
+- **Cook.** `cook --full` on a material (a `.mcmat` input, or one with `--size`, `--input` or `--preset`) is refused with
+  exit 2 before the package is opened: a material cooks at its own size.
 - **Paths.** The engine's commands take paths as JSON text, so an input or saved path that isn't valid Unicode is
   refused by name by the commands that open a package or write through the engine (`info`, `publish`, `run`, `batch`,
   `new`, `cook`, `export` and `render`'s input). `render`'s output path and `batch`'s script are used as given. This is
