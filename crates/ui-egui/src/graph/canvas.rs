@@ -347,6 +347,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
 
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
+        mark_inspected(app, ui, canvas_rect);
     }
 
     super::view_export::start_pending(app);
@@ -358,6 +359,29 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
 /// Stores what the canvas showed this pass in screen points, for `ui.inspect`, scripted input and the event mapping:
 /// the node cards, each node's ports in its kind's order, the wires' control points and the annotations' rects.
+/// With several nodes selected, a small ringed dot on the top-right corner marks the node the Properties panel edits.
+fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
+    if app.session.selection.len() < 2 {
+        return;
+    }
+    let Some(id) = app.graph.inspected_node else { return };
+    let Some((_, rect)) = app.graph.rects.iter().find(|(node, _)| *node == id) else { return };
+    let tokens = crate::theme::Tokens::get(ui.ctx());
+    // Sized to the node and inside it, so the marker never sits beside a small node; one too small to hold it gets none
+    let radius = (rect.width().min(rect.height()) * 0.25).min(7.0);
+    if radius < 1.0 {
+        return;
+    }
+    // The outline is drawn outside the radius, so the inset holds it too
+    let stroke = (radius * 0.3).min(1.5);
+    let center = rect.right_top() + vec2(-(radius + stroke), radius + stroke);
+    // A sublayer of the canvas registered after the node cards' body: above the cards, below popovers
+    let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("inspected-marker"));
+    ui.ctx().set_sublayer(ui.layer_id(), layer);
+    let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas_rect);
+    painter.circle(center, radius, tokens.accent, egui::Stroke::new(stroke, tokens.text_strong));
+}
+
 fn publish(app: &mut MaterialCraftApp, list: &mut NodeList, view: &CanvasView, annotation_rects: &[AnnotationRect]) {
     let graph = &mut app.graph;
     let same_topology = graph.material_view.is_some();
