@@ -664,6 +664,12 @@ impl eframe::App for MaterialCraftApp {
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some((percent, dark)) = ctx.data_mut(|data| data.remove_temp::<(u16, bool)>(egui::Id::unique("page-appearance"))) {
+            use craft_theme::ModeChoice;
+            self.ui.prefs.appearance.mode = Some(if dark { ModeChoice::Dark } else { ModeChoice::Light });
+            self.ui.prefs.ui_scale = f32::from(percent) / 100.0;
+        }
         craft_ui::shell::embed::before_input(ctx, |output| {
             self.fired.extend(output.fired);
             let mut states = std::mem::take(&mut self.command_states);
