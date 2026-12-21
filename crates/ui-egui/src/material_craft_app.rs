@@ -595,7 +595,50 @@ impl MaterialCraftApp {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl MaterialCraftApp {
+    /// The page can inspect counts and move through the active package's own history only.
+    pub fn page_request(&mut self, ctx: &egui::Context, method: &str, params: &str) -> Option<String> {
+        use serde_json::json;
+        if !self.session.has_package()
+            || crate::history::document(self) != self.session.document_id
+            || crate::shell::modality::Modality::capture(self, ctx).is_blocked()
+        {
+            return None;
+        }
+        let payload: Value = serde_json::from_str(params).ok()?;
+        let result = match method {
+            "document.inspect" if payload == json!({}) => {
+                // Project the non-content fields of session.inspect without copying paths, pixels or logs.
+                let s = &self.session;
+                let graph = s.pkg.graphs.get(s.graph);
+                json!({
+                    "modified": s.modified, "graphs": s.pkg.graphs.len(),
+                    "openGraph": graph.map(|_| s.graph), "nodes": graph.map(|g| g.nodes.len()),
+                    "canUndo": s.can_undo(), "canRedo": s.can_redo()
+                })
+            }
+            "engine.execute" => {
+                let cmd = payload["command"].as_str()?;
+                if !matches!(cmd, "edit.undo" | "edit.redo") || payload != json!({"command":cmd, "params":{}}) {
+                    return None;
+                }
+                self.run(cmd, json!({"document":self.session.document_id}))?;
+                ctx.request_repaint();
+                json!({"command":cmd, "modified":self.session.modified})
+            }
+            _ => return None,
+        };
+        Some(result.to_string())
+    }
+}
+
 impl eframe::App for MaterialCraftApp {
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn auto_save_interval(&self) -> std::time::Duration {
         std::time::Duration::from_secs(if cfg!(target_arch = "wasm32") { 5 } else { 30 })
     }
